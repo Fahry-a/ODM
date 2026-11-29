@@ -32,7 +32,7 @@ const stripChips = [
 const installCmds = [
   'paru -S odm-bin',
   'yay -S odm-bin',
-  'git clone https://github.com/Fahry-a/ODM && cd ODM && go build -o odm ./cmd/odm',
+  'git clone https://github.com/Fahry-a/ODM && cd ODM && cargo build --release --locked -p odm',
 ]
 
 const modeRows = [
@@ -99,7 +99,7 @@ import DownloadAnimation from '../components/DownloadAnimation.vue'
   <div class="plate-inner">
     <div class="plate-copy">
       <h2 id="install-h">get it on your machine<span aria-hidden="true">.</span></h2>
-      <p>Prebuilt on the AUR for i686, x86_64, armv7h and aarch64 — no toolchain needed. Source builds need Go 1.26+. Tarballs for linux and darwin ship on every release.</p>
+      <p>Prebuilt on the AUR for i686, x86_64, armv7h and aarch64 — no toolchain needed. Source builds need Rust stable. Tarballs for linux and darwin ship on every release.</p>
     </div>
     <div class="plate-cmds install-cmds">
       <div class="cmdrow" v-for="cmd in installCmds" :key="cmd">

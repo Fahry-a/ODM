@@ -115,6 +115,35 @@ fn serve_no_range(payload: &[u8]) -> String {
     url
 }
 
+/// Server that ignores Range and sends only the first KiB of a larger
+/// declared body, then keeps the connection open.
+fn serve_no_range_stalled_body(total: usize) -> String {
+    let ln = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", ln.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in ln.incoming() {
+            let mut s = match stream {
+                Ok(s) => s,
+                Err(_) => break,
+            };
+            let total = total;
+            std::thread::spawn(move || {
+                let _head = read_headers(&mut s);
+                let resp = format!("HTTP/1.1 200 OK\r\nContent-Length: {total}\r\n\r\n");
+                if s.write_all(resp.as_bytes()).is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_millis(50));
+                if s.write_all(&vec![0u8; 1024]).is_err() {
+                    return;
+                }
+                std::thread::sleep(Duration::from_secs(5));
+            });
+        }
+    });
+    url
+}
+
 /// Server that answers HEAD with 200 and GET with 200 + "hello" (no
 /// Content-Length).
 fn serve_sizeless() -> String {
@@ -211,6 +240,22 @@ async fn test_probe_no_range_support_single_stream() {
     assert!(!pr.supports_range, "must report no range support");
     assert!(pr.single_stream, "want single-stream, got {pr:?}");
     assert_eq!(pr.total_size, 256);
+}
+
+#[tokio::test]
+async fn test_probe_does_not_drain_full_no_range_body() {
+    let url = serve_no_range_stalled_body(1024 * 1024);
+    let c = new_client(ClientConfig {
+        max_redirect: 5,
+        ..Default::default()
+    })
+    .unwrap();
+    let pr = tokio::time::timeout(Duration::from_secs(1), c.probe(&url))
+        .await
+        .expect("probe must not wait for the entire non-Range body")
+        .expect("probe must succeed");
+    assert!(pr.single_stream, "want single-stream, got {pr:?}");
+    assert_eq!(pr.total_size, 1024 * 1024);
 }
 
 #[tokio::test]

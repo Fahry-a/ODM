@@ -5,6 +5,21 @@ All notable changes to ODM (Oryn Download Manager) are documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [Unreleased]
+
+### Added
+
+- One-shot downloads now always use the Rust engine. Absolute `-o` paths are split into destination directory plus filename, matching the old Go bridge.
+- Session logs record the initial `downloading` event for each task, matching the Go reference.
+
+### Changed
+
+- **Breaking:** the embedded Go core is removed. `gocore/`, the `go_engine` bridge, the Go link/constructor-patch scripts, `actions/setup-go` and the `gomod` Dependabot entry are gone; `ODM_RUST_ENGINE` no longer has any effect. Builds and releases no longer need a Go toolchain. Duplicate URLs stay deduplicated (the Go workaround could write two tasks to one path).
+
+### Fixed
+
+- Probing a server that ignores `Range` drains at most 1 KiB instead of the whole payload, avoiding a redundant full-body download before the real request.
+
 ## [1.10.1] - 2026-11-28
 
 ### Changed

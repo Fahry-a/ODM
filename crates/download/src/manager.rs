@@ -256,7 +256,7 @@ pub fn verify_checksum(path: &str, algo: &str, expect_hex: &str) -> Result<(), E
         "md5" => {
             let mut h = md5::Context::new();
             feed_file(path, |b| h.consume(b))?;
-            hex_of(&h.compute().0)
+            hex_of(&h.finalize().0)
         }
         "sha1" => {
             let mut h = <sha1::Sha1 as sha1::digest::Digest>::new();

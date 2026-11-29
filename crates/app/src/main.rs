@@ -1,9 +1,6 @@
 //! Rust port of `cmd/odm/main.go` — CLI one-shot + `--rpc` daemon.
 //! Wires the ported crates together; all engine work lives in `internal/*` ports.
 
-// Go is the primary download core. ODM_RUST_ENGINE=1 selects the Rust engine.
-mod go_engine;
-
 use std::collections::HashMap;
 use std::fs::OpenOptions;
 use std::io::{IsTerminal, Write};
@@ -85,10 +82,13 @@ async fn run(argv: &[String]) -> i32 {
 }
 
 async fn run_inner(argv: &[String]) -> Result<i32, AppErr> {
-    let o = config::setup(argv).map_err(|e| AppErr {
+    let mut o = config::setup(argv).map_err(|e| AppErr {
         code: exit_code::EXIT_GENERAL,
         msg: format!("{e} (run 'odm -h' for usage)"),
     })?;
+    let (out_file, dir) = split_absolute_output(&o.out_file, &o.dir);
+    o.out_file = out_file;
+    o.dir = dir;
 
     // Leveled logger; a quiet session without --log degrades to a silent
     // engine log so the pacman bar is the only output.
@@ -136,7 +136,7 @@ async fn run_inner(argv: &[String]) -> Result<i32, AppErr> {
     // Probe every URL up front (8 at a time) so the Balancer can reallocate
     // for files that don't support ranges, and the prompt knows their sizes.
     let ctx = signal_ctx();
-    let sem = Arc::new(Semaphore::new(urls.len().min(8).max(1)));
+    let sem = Arc::new(Semaphore::new(urls.len().clamp(1, 8)));
     let mut set = JoinSet::new();
     for u in urls.iter() {
         let client = mgr.client();
@@ -208,13 +208,6 @@ async fn run_inner(argv: &[String]) -> Result<i32, AppErr> {
         }
     }
 
-    // Go is the primary download core. Dispatch after probing + confirmation
-    // so both engines show the same plan prompt; ODM_RUST_ENGINE=1 keeps the
-    // Rust engine as an A/B fallback and the RPC daemon always stays on Rust.
-    if !o.rpc && std::env::var_os("ODM_RUST_ENGINE").is_none() {
-        return Ok(go_engine::run(&o, logf.clone()).await);
-    }
-
     // Progress renderer + snapshot channels. The scheduler's ProgressCB pushes
     // into them; RunLoop redraws at ~100ms and owns the final frame.
     let renderer = Arc::new(if std::io::stdout().is_terminal() || !std::io::stderr().is_terminal() {
@@ -230,12 +223,14 @@ async fn run_inner(argv: &[String]) -> Result<i32, AppErr> {
     let session = open_session_log(&o.session_log)?;
     let progress_cb = {
         let session = session.clone();
+        let seen = Arc::new(Mutex::new(std::collections::HashSet::new()));
         Arc::new(move |live: Vec<ProgressView>, queued: Vec<ProgressView>| {
             let _ = snap_tx.try_send(live.clone());
             let _ = qsnap_tx.try_send(queued.clone());
             if let Some(s) = &session {
-                write_session_views(s, &live);
-                write_session_views(s, &queued);
+                let mut seen = seen.lock().unwrap();
+                write_session_views(s, &live, &mut seen);
+                write_session_views(s, &queued, &mut seen);
             }
         })
     };
@@ -396,6 +391,18 @@ async fn run_rpc(o: &config::Options, logf: Option<download::LogFn>) -> Result<i
 fn dedupe(urls: &[String]) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
     urls.iter().filter(|u| seen.insert((*u).clone())).cloned().collect()
+}
+
+// The Go bridge joins dir + out_file, so an absolute -o must be split first.
+fn split_absolute_output(out_file: &str, dir: &str) -> (String, String) {
+    let p = std::path::Path::new(out_file);
+    if p.is_absolute() {
+        let name = p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let parent = p.parent().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        (name, parent)
+    } else {
+        (out_file.to_string(), dir.to_string())
+    }
 }
 
 fn build_exec_options(o: &config::Options) -> Result<ExecOptions, AppErr> {
@@ -574,18 +581,33 @@ fn open_session_log(path: &str) -> Result<Option<Arc<Mutex<std::fs::File>>>, App
     Ok(Some(Arc::new(Mutex::new(f))))
 }
 
-fn write_session_views(file: &Arc<Mutex<std::fs::File>>, views: &[ProgressView]) {
+fn write_session_view(f: &mut std::fs::File, v: &ProgressView, state: &str) {
+    let _ = writeln!(
+        f,
+        "{}",
+        json!({
+            "event": "progress", "id": v.id, "url": v.url, "file": v.filename,
+            "state": state, "bytes": v.bytes_done, "total": v.total_size,
+            "speed": v.speed, "errors": v.errors, "retries": v.retries,
+        })
+    );
+}
+
+fn write_session_views(
+    file: &Arc<Mutex<std::fs::File>>,
+    views: &[ProgressView],
+    seen: &mut std::collections::HashSet<String>,
+) {
     let mut f = file.lock().unwrap();
     for v in views {
-        let _ = writeln!(
-            f,
-            "{}",
-            json!({
-                "event": "progress", "id": v.id, "url": v.url, "file": v.filename,
-                "state": v.state.as_str(), "bytes": v.bytes_done, "total": v.total_size,
-                "speed": v.speed, "errors": v.errors, "retries": v.retries,
-            })
-        );
+        if seen.insert(v.id.clone()) {
+            write_session_view(&mut f, v, "downloading");
+        }
+        let state = match v.state.as_str() {
+            "active" | "downloading" => "downloading",
+            other => other,
+        };
+        write_session_view(&mut f, v, state);
     }
 }
 
@@ -725,6 +747,53 @@ mod tests {
         assert_eq!(parse_chunk_size("").unwrap(), 4 * 1024 * 1024);
         assert_eq!(parse_chunk_size("1M").unwrap(), 1024 * 1024);
         assert!(parse_chunk_size("128").is_err());
+    }
+
+    #[test]
+    fn absolute_output_splits_into_dir_and_name() {
+        let (name, dir) = split_absolute_output("/tmp/odm/out.bin", "");
+        assert_eq!(name, "out.bin");
+        assert_eq!(dir, "/tmp/odm");
+        let (name, dir) = split_absolute_output("out.bin", "/dest");
+        assert_eq!(name, "out.bin");
+        assert_eq!(dir, "/dest");
+    }
+
+    #[test]
+    fn session_log_emits_initial_downloading_state() {
+        use download::TaskState;
+        let dir = std::env::temp_dir().join(format!("odm-session-{}", std::process::id()));
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("session.log");
+        let f = OpenOptions::new().write(true).create(true).truncate(true).open(&path).unwrap();
+        let file = Arc::new(Mutex::new(f));
+        let v = ProgressView {
+            id: "t1".into(),
+            url: "http://example/x".into(),
+            final_url: "http://example/x".into(),
+            filename: "x".into(),
+            state: TaskState::Active,
+            total_size: 10,
+            bytes_done: 5,
+            speed: 1,
+            connections: 1,
+            eta: Duration::ZERO,
+            errors: 0,
+            retries: 0,
+            single_stream: false,
+        };
+        let mut seen = std::collections::HashSet::new();
+        write_session_views(&file, std::slice::from_ref(&v), &mut seen);
+        let mut done = v.clone();
+        done.state = TaskState::Completed;
+        write_session_views(&file, &[done], &mut seen);
+        drop(file);
+        let text = std::fs::read_to_string(&path).unwrap();
+        let states: Vec<String> = text
+            .lines()
+            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()["state"].as_str().unwrap().to_string())
+            .collect();
+        assert_eq!(states, vec!["downloading", "downloading", "completed"]);
     }
 
     #[test]

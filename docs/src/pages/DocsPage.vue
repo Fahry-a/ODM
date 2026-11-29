@@ -33,7 +33,7 @@ const stripChips = [
 const installCmds = [
   'paru -S odm-bin',
   'yay -S odm-bin',
-  'git clone https://github.com/Fahry-a/ODM && cd ODM && go build -o odm ./cmd/odm',
+  'git clone https://github.com/Fahry-a/ODM && cd ODM && cargo build --release --locked -p odm',
 ]
 
 const modeRows = [
@@ -237,7 +237,7 @@ const exits = [
   <section class="docs-hero" aria-labelledby="docs-title">
     <p class="label">Reference manual · v1.7.0</p>
     <h1 id="docs-title">ODM Documentation</h1>
-    <p class="docs-lead">A detailed field guide for installing, configuring, scripting, and operating ODM: the Go download manager that treats connections as one budget and then splits that budget across files, chunks, profiles, mirrors, and RPC clients.</p>
+    <p class="docs-lead">A detailed field guide for installing, configuring, scripting, and operating ODM: the Rust download manager that treats connections as one budget and then splits that budget across files, chunks, profiles, mirrors, and RPC clients.</p>
     <DownloadAnimation compact />
     <div class="docs-actions">
       <a class="docs-cta" href="#top">Back to landing</a>
@@ -265,14 +265,14 @@ const exits = [
 yay -S odm-bin
 git clone https://github.com/Fahry-a/ODM
 cd ODM
-go build -o odm ./cmd/odm</code></pre>
+cargo build --release --locked -p odm</code></pre>
         <p>Release artifacts are named <code>odm_X.Y.Z_&lt;os&gt;_&lt;arch&gt;</code>; tarballs for linux and darwin ship on every release. Prebuilt on the AUR for i686, x86_64, armv7h and aarch64.</p>
         <div class="docs-callout"><b>Verify the install</b><span>Run <code>odm --version</code>, then <code>odm --help</code>. The version string should match the current release documented by this site.</span></div>
       </section>
 
       <section id="docs-concepts" class="docs-block">
         <h2>Core concepts</h2>
-        <p>ODM is an aria2c-inspired download manager written in Go. Its core differentiator is the <b>Connection Balancer</b>: automatic allocation of parallel connections that adapts between single-file and batch modes, so one connection budget (<code>-c</code>) is split sensibly across files instead of you computing connections-per-file by hand.</p>
+        <p>ODM is an aria2c-inspired download manager written in Rust. Its core differentiator is the <b>Connection Balancer</b>: automatic allocation of parallel connections that adapts between single-file and batch modes, so one connection budget (<code>-c</code>) is split sensibly across files instead of you computing connections-per-file by hand.</p>
         <div class="docs-cards">
           <article><h3>Budget first</h3><p><code>-c</code> is not blindly copied to every file. ODM treats it as a global budget and allocates it by scheduler mode (A/B/C).</p></article>
           <article><h3>Chunks are work</h3><p>The default engine slices rangeable files into chunks. Workers steal the next unfinished chunk instead of owning a fixed slice forever.</p></article>

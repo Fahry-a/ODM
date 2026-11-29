@@ -14,7 +14,12 @@ CI (`.github/workflows/ci.yml`) runs `cargo build --workspace --locked`,
 `cargo clippy --workspace --all-targets --locked`, the version-consistency
 check, and `cargo test --workspace --locked` on every push/PR to `main`.
 
-Static musl build (like the release artifacts). Requires Go (cgo) and musl-gcc; `.cargo/config.toml` routes linking through `scripts/musl-link.sh`, which applies the mandatory Go constructor patch — an unpatched static binary segfaults on its first Go call:
+**Static linking is a primary release target.** Linux release binaries must be
+fully static; the host `cargo build --release` output is a dynamic PIE meant only
+for local development and benchmarking. Do not judge shipped startup time or
+portability from it — use the musl artifact below.
+
+Static musl build (like the release artifacts). Requires `musl-gcc` / `musl-tools`:
 
 ```bash
 rustup target add x86_64-unknown-linux-musl
@@ -22,7 +27,12 @@ CC_x86_64_unknown_linux_musl=musl-gcc \
   cargo build --release --locked --target x86_64-unknown-linux-musl -p odm
 ```
 
-The gitignored `gocore/libodmgo*.a` archives are built on demand by `crates/app/build.rs` (script: `scripts/build-go-core.sh`). For all six targets use `scripts/build-static.sh <triple>`; release cross-builds run the same patch step in `.github/scripts/cross-compile.sh`.
+The command above produces a static-PIE binary. Release scripts add
+`-C relocation-model=static -C link-arg=-no-pie`; that non-PIE artifact starts
+noticeably faster, so use the script (or `.github/scripts/cross-compile.sh`) for
+anything shipped or benchmarked as a release binary.
+
+For all six targets use `scripts/build-static.sh <triple>`; release cross-builds use `.github/scripts/cross-compile.sh`.
 
 `build/` is gitignored — cross-compiled binaries go there.
 

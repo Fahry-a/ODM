@@ -5,7 +5,7 @@
 [![Release](https://github.com/Fahry-a/ODM/actions/workflows/release.yml/badge.svg)](https://github.com/Fahry-a/ODM/actions/workflows/release.yml)
 [![AUR](https://img.shields.io/aur/version/odm-bin?label=AUR)](https://aur.archlinux.org/packages/odm-bin)
 
-CLI download accelerator written in Go, inspired by [aria2c](https://aria2.github.io/). Single static binary, zero runtime dependencies.
+CLI download accelerator written in Rust, inspired by [aria2c](https://aria2.github.io/). Single static binary, zero runtime dependencies.
 
 The **Connection Balancer** automatically splits a single `-c` budget across files — one-file mode uses all connections on the file, batch mode distributes evenly — so you never compute connections-per-file by hand.
 
@@ -71,7 +71,7 @@ The upload action sends the local SHA-256 to Foenui PM and verifies the checksum
 
 ### From source
 
-Requires a recent **Rust stable** toolchain (edition 2021) and a **Go toolchain** (cgo). The Go download core is a static c-archive built automatically by `crates/app/build.rs` when its gitignored `gocore/libodmgo*.a` is missing.
+Requires a recent **Rust stable** toolchain (edition 2021).
 
 ```bash
 git clone https://github.com/Fahry-a/odm.git && cd odm
@@ -79,16 +79,16 @@ cargo build --release --locked -p odm
 sudo install -Dm755 target/release/odm /usr/local/bin/odm
 ```
 
-For the fully static musl binary (requires `musl-gcc` / `musl-tools`). `.cargo/config.toml` links through `scripts/musl-link.sh`, which applies the mandatory Go constructor patch after linking — do not skip it, or the binary segfaults on its first Go call:
+For the fully static musl binary (requires `musl-gcc` / `musl-tools`):
 
 ```bash
 rustup target add x86_64-unknown-linux-musl
 CC_x86_64_unknown_linux_musl=musl-gcc \
   cargo build --release --locked --target x86_64-unknown-linux-musl -p odm
-file target/x86_64-unknown-linux-musl/release/odm   # statically linked, not PIE
+file target/x86_64-unknown-linux-musl/release/odm   # statically linked
 ```
 
-The same steps for all six release targets are automated by `scripts/build-static.sh <triple>`; `bash -n` and the CI workflow verify this path.
+The same steps for all six release targets are automated by `scripts/build-static.sh <triple>`.
 
 ### Systemd daemon
 
@@ -143,7 +143,7 @@ odm -i urls.txt
 
 ### Why work-stealing
 
-Each file is split into chunks (`--chunk-size 4M` default) pushed into a per-file queue. Worker goroutines pull the next chunk as soon as they finish the previous one. A slow connection just processes fewer chunks instead of stalling the whole file.
+Each file is split into chunks (`--chunk-size 4M` default) pushed into a per-file queue. Worker tasks pull the next chunk as soon as they finish the previous one. A slow connection just processes fewer chunks instead of stalling the whole file.
 
 ---
 

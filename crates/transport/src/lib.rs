@@ -434,12 +434,17 @@ fn merge_size(dst: &mut ProbeResult, src: &ProbeResult) {
     dst.status_code = src.status_code;
 }
 
-/// `skip_body` drains the response body (Go: io.Copy to Discard, limit 1024,
-/// then Close). reqwest 0.13's Response has no `Read` impl; we read the
-/// whole body instead — probe/error responses are small, so the difference
-/// is invisible.
-async fn skip_body(r: Response) {
-    let _ = r.bytes().await;
+/// `skip_body` drains at most 1 KiB, like Go's `io.CopyN(io.Discard, ..., 1024)`.
+/// Probing a server that ignores Range returns a 200 with the full payload;
+/// draining all of it would download the file twice before the real request.
+async fn skip_body(mut r: Response) {
+    let mut drained = 0;
+    while drained < 1024 {
+        match r.chunk().await {
+            Ok(Some(c)) => drained += c.len(),
+            _ => break,
+        }
+    }
 }
 
 /// `parse_range_total` extracts the total-byte field of a
