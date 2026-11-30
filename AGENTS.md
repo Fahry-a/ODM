@@ -67,6 +67,21 @@ crates/update → self-update + version hint
 
 Two execution modes: CLI one-shot (default) and RPC daemon (`--rpc`).
 
+### Termux / 32-bit ARM invariants
+
+Static musl binaries running in a 32-bit Android userspace need these three
+workarounds — verify on a device before removing any of them:
+
+- `crates/transport/src/lib.rs`: when the platform CA store is empty, add
+  bundled `webpki-root-certs`. Reqwest 0.13's platform verifier otherwise
+  fails with an opaque `builder error`.
+- `crates/app/src/main.rs`: on `arm` + `musl`, the weak musl `__clock_gettime64`
+  symbol is overridden with the legacy time32 syscall. std's `Instant::now()`
+  otherwise panics with `EOVERFLOW` before the Tokio runtime starts.
+- `crates/transport/src/lib.rs`: when `/etc/resolv.conf` is absent, keep
+  reqwest's hickory resolver (falls back to public DNS). musl's resolver
+  returns `Try again` for every lookup on Android.
+
 ## Key conventions
 
 - Version is single-sourced in `crates/version/lib.rs` (`pub const VERSION`),

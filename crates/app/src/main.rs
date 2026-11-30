@@ -20,6 +20,73 @@ use tokio::sync::{oneshot, Semaphore};
 use tokio::task::JoinSet;
 use ui::{confirm_batch, confirm_single, format_file_size, Renderer};
 
+/// musl's time64 `clock_gettime` can return EOVERFLOW on 32-bit Android kernels
+/// (e.g. Samsung 4.19 armv8l): std calls the weak `__clock_gettime64` symbol and
+/// panics before the runtime starts. Serve it from the legacy time32 syscall
+/// that Android's compat ABI always provides.
+#[cfg(all(target_os = "linux", target_arch = "arm", target_env = "musl"))]
+mod arm_clock_compat {
+    use core::arch::asm;
+
+    #[repr(C)]
+    struct Timespec32 {
+        sec: i32,
+        nsec: i32,
+    }
+
+    #[repr(C)]
+    struct Timespec64 {
+        sec: i64,
+        nsec: i64,
+    }
+
+    extern "C" {
+        fn __errno_location() -> *mut i32;
+    }
+
+    const NR_CLOCK_GETTIME: usize = 263; // __NR_clock_gettime on ARM EABI
+
+    unsafe fn legacy_clock_gettime(clk: i32, out: *mut Timespec32) -> i32 {
+        let ret: usize;
+        let arg0 = clk as usize;
+        asm!(
+            "svc 0",
+            inlateout("r0") arg0 => ret,
+            in("r1") (out as usize),
+            in("r7") NR_CLOCK_GETTIME,
+            options(nostack),
+        );
+        ret as i32
+    }
+
+    #[no_mangle]
+    unsafe extern "C" fn __clock_gettime64(clk: i32, tp: *mut Timespec64) -> i32 {
+        let mut t32 = Timespec32 { sec: 0, nsec: 0 };
+        let ret = legacy_clock_gettime(clk, &mut t32);
+        if ret < 0 {
+            *__errno_location() = -ret;
+            return -1;
+        }
+        (*tp).sec = t32.sec as i64;
+        (*tp).nsec = t32.nsec as i64;
+        0
+    }
+
+    #[cfg(test)]
+    mod tests {
+        use super::*;
+
+        #[test]
+        fn clock_gettime64_returns_monotonic_time() {
+            let mut a = Timespec64 { sec: 0, nsec: 0 };
+            assert_eq!(unsafe { __clock_gettime64(1, &mut a) }, 0);
+            let mut b = Timespec64 { sec: 0, nsec: 0 };
+            assert_eq!(unsafe { __clock_gettime64(1, &mut b) }, 0);
+            assert!((b.sec, b.nsec) >= (a.sec, a.nsec));
+        }
+    }
+}
+
 /// Exit with a single-line error + a pointer to `-h` (mirrors Go's errExit).
 struct AppErr {
     code: i32,
@@ -700,7 +767,7 @@ HTTP / network:
       --load-cookies FILE  load Netscape cookies.txt as a Cookie header
       --referer URL      set the Referer header
   -p, --proxy URL        http/https/socks5 proxy
-      --check-cert BOOL  verify TLS                       (default true)
+      --check-certificate BOOL  verify TLS                (default true)
       --checksum algo:hash  verify md5/sha1/sha256
       --checksum-url URL  fetch the checksum from a sidecar URL (sha256sum-style file)
       --mirror URL       alternate URL serving the SAME file; chunks rotate (repeatable)
