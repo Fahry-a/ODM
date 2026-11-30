@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.11.1] - 2026-11-30
+
 ### Added
 
 - Release notes now end with a `## Merged pull requests` section listing every PR merged since the previous tag as `title by @author in #N`.
@@ -1058,6 +1060,7 @@ with regression tests):
 - Per-task speed limits (only global `--limit-rate` today).
 - BitTorrent / magnet links.
 
+[1.11.1]: https://github.com/Fahry-a/ODM/compare/v1.11.0...v1.11.1
 [1.11.0]: https://github.com/Fahry-a/ODM/compare/v1.10.1...v1.11.0
 [1.10.1]: https://github.com/Fahry-a/ODM/compare/v1.10.0...v1.10.1
 [1.10.0]: https://github.com/Fahry-a/ODM/compare/v1.9.2...v1.10.0
