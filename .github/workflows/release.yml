@@ -148,6 +148,16 @@ jobs:
           draft: false
           prerelease: ${{ contains(needs.meta.outputs.version, '-') }}
 
+      # A release made with GITHUB_TOKEN cannot trigger smoke.yml's release event;
+      # workflow_dispatch is exempt from that recursion guard.
+      - name: Dispatch smoke test
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          VERSION="${{ needs.meta.outputs.version }}"
+          gh workflow run smoke.yml -f "tag=v${VERSION}" --ref main
+          echo "Dispatched smoke.yml for v$VERSION"
+
       - name: Dispatch AUR publish
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
