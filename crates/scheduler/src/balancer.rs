@@ -36,20 +36,18 @@ pub struct Plan {
     pub warning: String,
     /// Original -c budget (runtime balancing moves it between live tasks).
     pub connection_budget: i32,
-    /// True only for Mode C (explicit split-file batch mode).
+    /// True for every batch: the budget follows the live file set.
     pub rebalance_connections: bool,
 }
 
-/// `Compute` — the pure Connection Balancer. Mode selection:
-///   - N==1            → Mode A: whole budget to the one file
-///   - N>1, SF unset   → Mode B: 1 connection/file, C controls parallel files
-///   - N>1, SF set     → Mode C: SF connections/file, parallel_files derived
-///
-/// Mode C also distributes the remainder one connection at a time to the first
-/// parallel files, and allocation-time reallocation redistributes budget
-/// freed by non-range files. The live scheduler may additionally rebalance the
-/// same total budget whenever a Mode C task leaves or enters the live set.
-pub fn compute(c: i32, files: &[FileInput], sf: i32, max_connections: i32) -> Result<Plan, String> {
+/// `compute` — split the `-c` budget across a bounded number of files:
+///   - `-j N` caps how many files run at once; unset (0) means every URL.
+///   - Each active file gets `floor(c / parallel)`, with the remainder handed
+///     out one connection at a time to the first files.
+///   - A file without Range support is capped at 1; the surplus is given to
+///     the other active files.
+///   - The live scheduler rebalances the same budget as tasks enter or leave.
+pub fn compute(c: i32, files: &[FileInput], jobs: i32, max_connections: i32) -> Result<Plan, String> {
     let max_connections = if max_connections <= 0 { DEFAULT_MAX_CONNECTIONS } else { max_connections };
     let n = files.len();
     if n == 0 {
@@ -57,6 +55,9 @@ pub fn compute(c: i32, files: &[FileInput], sf: i32, max_connections: i32) -> Re
     }
     if c < 1 {
         return Err("connection budget (-c) must be at least 1".to_string());
+    }
+    if jobs < 0 {
+        return Err("jobs (-j) must not be negative".to_string());
     }
 
     let mut plan = Plan { connection_budget: c, ..Default::default() };
@@ -67,86 +68,20 @@ pub fn compute(c: i32, files: &[FileInput], sf: i32, max_connections: i32) -> Re
         plan.warning = format!("connections above {max_connections} may get throttled/blocked by some servers");
     }
 
-    // SF validation: only meaningful in batch mode.
-    let mut sf = sf;
-    if n == 1 && sf > 0 {
-        // Mode A already claims the entire budget; -sf is ignored. We surface
-        // this as a non-fatal warning rather than failing.
-        if !plan.warning.is_empty() {
-            plan.warning += "; ";
-        }
-        plan.warning += &format!("-sf {sf} ignored in single-file mode (entire budget goes to the one file)");
-        sf = 0;
-    }
-    if sf > c {
-        return Err("split-file (-sf) cannot be greater than the total connection budget (-c)".to_string());
-    }
+    // Unset jobs means "all URLs". Cap by the budget so every active file gets
+    // at least one connection, and by max_connections as the per-host ceiling.
+    let jobs = if jobs == 0 { n as i32 } else { jobs };
+    let parallel = max(1, min(jobs, min(n as i32, min(c, max_connections)))) as usize;
+    let base = c / parallel as i32;
+    let extra = c % parallel as i32;
+    let mut conns: Vec<i32> = (0..parallel)
+        .map(|i| base + i32::from((i as i32) < extra))
+        .collect();
 
-    if n == 1 {
-        plan.parallel = mode_a(c, files, max_connections);
-    } else if sf == 0 {
-        let (parallel, queued) = mode_b(c, files, max_connections);
-        plan.parallel = parallel;
-        plan.queued = queued;
-    } else {
-        plan.rebalance_connections = true;
-        let (parallel, queued) = mode_c(c, files, sf, max_connections);
-        plan.parallel = parallel;
-        plan.queued = queued;
-    }
-    Ok(plan)
-}
-
-/// `modeA` — Single File: entire budget to the one file, capped by the
-/// ceiling. Range support is decided by the probe; if not supported the file
-/// still gets 1 (single-stream fallback).
-fn mode_a(c: i32, files: &[FileInput], max: i32) -> Vec<Allocation> {
-    let f = &files[0];
-    let mut conns = min(c, max);
-    if !f.supports_range {
-        conns = 1;
-    }
-    vec![Allocation { url: f.url.clone(), connections: conns, supports_range: f.supports_range }]
-}
-
-/// `modeB` — Batch without -sf: each file gets 1 connection; C controls how
-/// many files run in parallel (parallel_files = min(C, N, max)).
-fn mode_b(c: i32, files: &[FileInput], max: i32) -> (Vec<Allocation>, Vec<Allocation>) {
-    let slot = min(c, min(files.len() as i32, max));
-    let mut parallel = Vec::new();
-    let mut queued = Vec::new();
-    for (i, f) in files.iter().enumerate() {
-        let a = Allocation { url: f.url.clone(), connections: 1, supports_range: f.supports_range };
-        if (i as i32) < slot {
-            parallel.push(a);
-        } else {
-            queued.push(a);
-        }
-    }
-    (parallel, queued)
-}
-
-/// `modeC` — Batch with -sf: each file gets SF connections, parallel derived
-/// as floor(C/SF) clamped to [1, min(N, max)]; remainder distributed one at a
-/// time to the first parallel files; then allocation-time reallocation caps
-/// non-range files to 1 and redistributes the freed budget.
-fn mode_c(c: i32, files: &[FileInput], sf: i32, max_conns: i32) -> (Vec<Allocation>, Vec<Allocation>) {
-    let n = files.len() as i32;
-    let parallel_files = max(1, min(c / sf, min(n, max_conns)));
-
-    let mut conns: Vec<i32> = vec![sf; parallel_files as usize];
-    let used = parallel_files * sf;
-    let mut non_range = vec![false; parallel_files as usize];
-    for i in 0..parallel_files as usize {
-        non_range[i] = !files[i].supports_range;
-    }
-    distribute(&mut conns, c - used, &non_range);
-
-    // Allocation-time reallocation: a non-range parallel file is capped to
-    // exactly 1; the budget it frees goes back to the other range-capable
-    // parallel files (non-range files are never topped up).
+    // Capping non-range files frees budget; never top those files back up.
+    let non_range: Vec<bool> = (0..parallel).map(|i| !files[i].supports_range).collect();
     let mut freed = 0;
-    for i in 0..parallel_files as usize {
+    for i in 0..parallel {
         if non_range[i] && conns[i] > 1 {
             freed += conns[i] - 1;
             conns[i] = 1;
@@ -156,24 +91,22 @@ fn mode_c(c: i32, files: &[FileInput], sf: i32, max_conns: i32) -> (Vec<Allocati
         distribute(&mut conns, freed, &non_range);
     }
 
-    let mut parallel = Vec::new();
-    let mut queued = Vec::new();
     for (i, f) in files.iter().enumerate() {
-        let mut a = Allocation { url: f.url.clone(), connections: 1, supports_range: f.supports_range };
-        if i < parallel_files as usize {
-            a.connections = conns[i];
-            parallel.push(a);
+        let a = Allocation {
+            url: f.url.clone(),
+            connections: if i < parallel { conns[i] } else { 1 },
+            supports_range: f.supports_range,
+        };
+        if i < parallel {
+            plan.parallel.push(a);
         } else {
-            // Queued files inherit SF when admitted (Mode C contract); a
-            // queued single-stream file still caps at 1.
-            a.connections = sf;
-            if !f.supports_range {
-                a.connections = 1;
-            }
-            queued.push(a);
+            // Queued files start at 1; rebalance_live gives them their share
+            // as soon as a slot opens.
+            plan.queued.push(a);
         }
     }
-    (parallel, queued)
+    plan.rebalance_connections = n > 1;
+    Ok(plan)
 }
 
 /// `distribute` — adds budget one at a time round-robin over eligible slots
@@ -221,102 +154,87 @@ mod tests {
     }
 
     #[test]
-    fn mode_a_all_budget_to_single_file() {
-        let p = compute(16, &mk_range(1), 0, 32).unwrap();
+    fn default_jobs_splits_budget_across_all_urls() {
+        let p = compute(25, &mk_range(3), 0, 32).unwrap();
+        assert_eq!(p.parallel.len(), 3);
+        assert!(p.queued.is_empty());
+        let got: Vec<i32> = p.parallel.iter().map(|a| a.connections).collect();
+        assert_eq!(got, vec![9, 8, 8]);
+        assert_eq!(total_conns(&p), 25);
+    }
+
+    #[test]
+    fn jobs_limits_parallel_files_and_queues_the_rest() {
+        let p = compute(25, &mk_range(3), 2, 32).unwrap();
+        assert_eq!(p.parallel.len(), 2);
+        assert_eq!(p.queued.len(), 1);
+        let got: Vec<i32> = p.parallel.iter().map(|a| a.connections).collect();
+        assert_eq!(got, vec![13, 12]);
+        assert_eq!(total_conns(&p), 25);
+        // Queued files start at 1 and get their share when rebalanced in.
+        assert!(p.queued.iter().all(|a| a.connections == 1));
+    }
+
+    #[test]
+    fn jobs_one_gives_full_budget_to_first_file() {
+        let p = compute(25, &mk_range(3), 1, 32).unwrap();
         assert_eq!(p.parallel.len(), 1);
-        assert_eq!(p.parallel[0].connections, 16);
+        assert_eq!(p.parallel[0].connections, 25);
+        assert_eq!(p.queued.len(), 2);
+    }
+
+    #[test]
+    fn single_url_gets_whole_budget() {
+        let p = compute(25, &mk_range(1), 0, 32).unwrap();
+        assert_eq!(p.parallel.len(), 1);
+        assert_eq!(p.parallel[0].connections, 25);
         assert!(p.queued.is_empty());
     }
 
     #[test]
-    fn mode_a_capped_by_max() {
-        let p = compute(100, &mk_range(1), 0, 32).unwrap();
-        assert_eq!(p.parallel[0].connections, 32);
-        assert!(!p.warning.is_empty(), "want warning for C>max");
+    fn jobs_above_url_count_is_clamped() {
+        let p = compute(25, &mk_range(3), 99, 32).unwrap();
+        assert_eq!(p.parallel.len(), 3);
+        assert_eq!(total_conns(&p), 25);
     }
 
     #[test]
-    fn mode_a_no_range_support_single_stream() {
-        let files = vec![FileInput { url: "u".into(), supports_range: false }];
-        let p = compute(16, &files, 0, 32).unwrap();
-        assert_eq!(p.parallel[0].connections, 1);
-    }
-
-    #[test]
-    fn mode_b_files_in_parallel_queued() {
-        let p = compute(16, &mk_range(16), 0, 32).unwrap();
-        assert_eq!(p.parallel.len(), 16);
-        assert_eq!(p.queued.len(), 0);
+    fn budget_smaller_than_urls_caps_parallel_files() {
+        let p = compute(2, &mk_range(5), 0, 32).unwrap();
+        assert_eq!(p.parallel.len(), 2);
+        assert_eq!(p.queued.len(), 3);
         assert!(p.parallel.iter().all(|a| a.connections == 1));
+        assert_eq!(total_conns(&p), 2);
     }
 
     #[test]
-    fn mode_b_more_urls_than_budget() {
-        let p = compute(8, &mk_range(16), 0, 32).unwrap();
-        assert_eq!(p.parallel.len(), 8);
-        assert_eq!(p.queued.len(), 8);
+    fn warning_when_budget_exceeds_max() {
+        let p = compute(100, &mk_range(2), 0, 32).unwrap();
+        assert!(!p.warning.is_empty(), "want warning for C>max");
+        assert_eq!(total_conns(&p), 100);
     }
 
     #[test]
-    fn mode_b_capped_by_max_connections() {
-        let p = compute(64, &mk_range(64), 0, 32).unwrap();
-        assert_eq!(p.parallel.len(), 32);
-        assert_eq!(p.queued.len(), 32);
+    fn rebalance_enabled_for_every_batch() {
+        assert!(compute(25, &mk_range(3), 0, 32).unwrap().rebalance_connections);
+        assert!(compute(25, &mk_range(3), 1, 32).unwrap().rebalance_connections);
     }
 
     #[test]
-    fn mode_c_spec_example() {
-        // spec example: -c 16 -sf 5, 10 urls. parallel_files = floor(16/5)=3,
-        // used=15, remainder=1 → [6,5,5], 0 queued? No — wait: Go says 7 queued.
-        let p = compute(16, &mk_range(10), 5, 32).unwrap();
-        assert_eq!(p.parallel.len(), 3);
-        assert_eq!(p.queued.len(), 7);
-        let got: Vec<i32> = p.parallel.iter().map(|a| a.connections).collect();
-        assert_eq!(got, vec![6, 5, 5]);
-        assert_eq!(total_conns(&p), 16);
+    fn non_range_capped_and_surplus_redistributed() {
+        let mut files = mk_range(3);
+        files[0].supports_range = false;
+        let p = compute(25, &files, 3, 32).unwrap();
+        assert_eq!(p.parallel[0].connections, 1);
+        assert_eq!(total_conns(&p), 25);
     }
 
     #[test]
-    fn mode_c_remainder_distribution() {
-        // -c 10 -sf 3: floor(10/3)=3, used=9, remainder=1 → conns=[4,3,3].
-        let p = compute(10, &mk_range(6), 3, 32).unwrap();
-        let got: Vec<i32> = p.parallel.iter().map(|a| a.connections).collect();
-        assert_eq!(got, vec![4, 3, 3]);
-    }
-
-    #[test]
-    fn mode_c_sf_exceeds_parallel_uses_full_n() {
-        // -c 16 -sf 5, 3 urls: floor(16/5)=3 but N=3 → 3 parallel, used=15,
-        // remainder=1 → [6,5,5], 0 queued, total 16.
-        let p = compute(16, &mk_range(3), 5, 32).unwrap();
-        assert_eq!(p.parallel.len(), 3);
-        assert_eq!(p.queued.len(), 0);
-        assert_eq!(total_conns(&p), 16);
-    }
-
-    #[test]
-    fn mode_c_queued_inherits_sf() {
-        // -c 10 -sf 3, 8 urls: 3 parallel (4/3/3), 5 queued — each queued
-        // file inherits SF=3, not the Mode-B default of 1.
-        let p = compute(10, &mk_range(8), 3, 32).unwrap();
-        assert_eq!(p.parallel.len(), 3);
-        assert_eq!(p.queued.len(), 5);
-        assert!(p.queued.iter().all(|a| a.connections == 3));
-    }
-
-    #[test]
-    fn mode_c_queued_single_stream_caps_at_1() {
-        let files = vec![
-            FileInput { url: "a".into(), supports_range: true },
-            FileInput { url: "b".into(), supports_range: true },
-            FileInput { url: "c".into(), supports_range: false },
-        ];
-        let p = compute(6, &files, 2, 32).unwrap();
-        for a in &p.queued {
-            if !a.supports_range {
-                assert_eq!(a.connections, 1);
-            }
-        }
+    fn all_non_range_leaves_surplus_unused() {
+        let files: Vec<FileInput> = (0..3).map(|_| FileInput { url: "u".into(), supports_range: false }).collect();
+        let p = compute(25, &files, 3, 32).unwrap();
+        assert!(p.parallel.iter().all(|a| a.connections == 1));
+        assert_eq!(total_conns(&p), 3);
     }
 
     #[test]
@@ -325,36 +243,9 @@ mod tests {
     }
 
     #[test]
-    fn validation_sf_greater_than_c() {
-        let err = compute(4, &mk_range(8), 5, 32).unwrap_err();
-        assert!(err.contains("cannot be greater"));
-    }
-
-    #[test]
-    fn validation_sf_ignored_in_single_file() {
-        let p = compute(16, &mk_range(1), 4, 32).unwrap();
-        assert_eq!(p.parallel[0].connections, 16);
-        assert!(p.warning.contains("ignored in single-file mode"));
-    }
-
-    #[test]
-    fn allocation_time_reallocation() {
-        // A non-range parallel file is capped to 1; its freed budget is
-        // redistributed to the other parallel files (total stays 16).
-        let mut files = mk_range(10);
-        files[0].supports_range = false;
-        let p = compute(16, &files, 5, 32).unwrap();
-        assert_eq!(p.parallel[0].connections, 1);
-        assert_eq!(total_conns(&p), 16);
-    }
-
-    #[test]
-    fn allocation_time_reallocation_never_adds_to_non_range() {
-        // All parallel files non-range: each capped to 1; nothing to
-        // redistribute to; surplus simply unused. Total = 3.
-        let files: Vec<FileInput> = (0..10).map(|_| FileInput { url: "u".into(), supports_range: false }).collect();
-        let p = compute(16, &files, 5, 32).unwrap();
-        assert!(p.parallel.iter().all(|a| a.connections == 1));
-        assert_eq!(total_conns(&p), 3);
+    fn jobs_above_budget_is_allowed() {
+        // -j counts files, not connections, so it may exceed -c; the budget
+        // simply caps how many files can be active at once.
+        assert!(compute(4, &mk_range(8), 9, 32).is_ok());
     }
 }

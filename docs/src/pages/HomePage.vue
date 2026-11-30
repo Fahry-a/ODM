@@ -36,9 +36,9 @@ const installCmds = [
 ]
 
 const modeRows = [
-  { mode: 'A', when: 'one URL', controls: 'whole budget → the file', per: 'min(-c, 32)' },
-  { mode: 'B', when: 'many URLs, no -sf', controls: 'files in parallel', per: '1' },
-  { mode: 'C', when: 'many URLs + -sf N', controls: 'floor(-c / N) files at once', per: 'N + remainder' },
+  { mode: 'single', when: 'one URL', controls: 'whole budget → the file', per: '-c' },
+  { mode: 'batch', when: 'many URLs, -j unset', controls: 'all URLs active', per: 'floor(-c / N) + remainder' },
+  { mode: 'jobs', when: 'many URLs + -j M', controls: 'at most M files active', per: 'floor(-c / M), rest queue' },
 ]
 
 const profiles = [
@@ -59,7 +59,7 @@ const rpcRows = [
 
 const flags = [
   { flag: '-c, --connections', meaning: 'total connection budget', def: '5' },
-  { flag: '-sf, --split-file', meaning: 'connections per file in batch mode', def: 'unset (1)' },
+  { flag: '-j, --jobs', meaning: 'max files in parallel per batch', def: 'all URLs' },
   { flag: '-s, --chunk-size', meaning: 'work-stealing chunk size', def: '4M' },
   { flag: '--profile', meaning: 'engine: odm | aria2c | both | smart', def: 'odm' },
   { flag: '-x, --continue', meaning: 'resume via .odm control file', def: 'on' },
@@ -131,11 +131,11 @@ import DownloadAnimation from '../components/DownloadAnimation.vue'
       <pre class="block"><code><span class="cmt"># one file, 16 parallel connections</span>
 odm -c 16 https://files.test.xyz/file.tar.gz
 
-<span class="cmt"># batch: -c = how many files run at once, 1 conn each</span>
+<span class="cmt"># batch: -c is split across all URLs ([6,5,5] here)</span>
 odm -c 16 url1 url2 url3 …
 
-<span class="cmt"># or 4 conns per file → 4 files at a time, rest queue</span>
-odm -c 16 -sf 4 url1 url2 url3 …</code></pre>
+<span class="cmt"># or only 2 files at once, 8 conns each, rest queue</span>
+odm -c 16 -j 2 url1 url2 url3 …</code></pre>
       <p style="margin-top:var(--space-sm)">Large lists go in a file — one URL per line, <code>#</code> comments allowed:</p>
       <pre class="block"><code>odm -i file-list.txt</code></pre>
     </div>
@@ -160,7 +160,7 @@ odm -c 16 -sf 4 url1 url2 url3 …</code></pre>
     <div>
       <table class="modes">
         <caption class="label">allocation modes</caption>
-        <thead><tr><th scope="col">mode</th><th scope="col">when</th><th scope="col">-c controls</th><th scope="col">per file</th></tr></thead>
+        <thead><tr><th scope="col">mode</th><th scope="col">when</th><th scope="col">active files</th><th scope="col">per file</th></tr></thead>
         <tbody class="tnum">
           <tr v-for="row in modeRows" :key="row.mode"><th scope="row">{{ row.mode }}</th><td>{{ row.when }}</td><td>{{ row.controls }}</td><td>{{ row.per }}</td></tr>
         </tbody>
