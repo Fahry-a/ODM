@@ -87,6 +87,29 @@ mod arm_clock_compat {
     }
 }
 
+/// Vendored OpenSSL's atomics call `__atomic_is_lock_free`, which Zig's musl
+/// i686 sysroot does not ship. x86 1/2/4/8-byte atomics are lock-free.
+#[cfg(all(target_os = "linux", target_arch = "x86", target_env = "musl"))]
+#[no_mangle]
+unsafe extern "C" fn __atomic_is_lock_free(size: usize, _ptr: *const u8) -> bool {
+    matches!(size, 1 | 2 | 4 | 8 | 16)
+}
+
+#[cfg(all(test, target_os = "linux", target_arch = "x86", target_env = "musl"))]
+mod atomic_is_lock_free_tests {
+    use super::__atomic_is_lock_free;
+
+    #[test]
+    fn reports_x86_atomic_widths() {
+        unsafe {
+            for size in [1, 2, 4, 8, 16] {
+                assert!(__atomic_is_lock_free(size, std::ptr::null()));
+            }
+            assert!(!__atomic_is_lock_free(12, std::ptr::null()));
+        }
+    }
+}
+
 /// Exit with a single-line error + a pointer to `-h` (mirrors Go's errExit).
 struct AppErr {
     code: i32,

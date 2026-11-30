@@ -81,6 +81,9 @@ workarounds — verify on a device before removing any of them:
 - `crates/transport/src/lib.rs`: when `/etc/resolv.conf` is absent, keep
   reqwest's hickory resolver (falls back to public DNS). musl's resolver
   returns `Try again` for every lookup on Android.
+- `crates/app/src/main.rs`: `i686-unknown-linux-musl` release links need the
+  `__atomic_is_lock_free` shim — Zig's musl i686 sysroot has no libatomic, and
+  vendored OpenSSL references that symbol.
 
 ## Key conventions
 
