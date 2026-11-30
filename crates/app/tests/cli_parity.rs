@@ -21,6 +21,8 @@ fn help_text_matches_go_reference() {
     assert!(s.contains("(sha256sum-style file)"), "checksum-url note missing");
     assert!(s.contains("chunks rotate (repeatable)"), "mirror note missing");
     assert!(s.contains("(stacked on global)"), "limit-rate-per-task note missing");
+    assert!(s.contains("--check-certificate BOOL"), "help must name the real TLS flag");
+    assert!(!s.contains("--check-cert BOOL"), "help must not advertise the nonexistent --check-cert");
     assert!(
         s.contains("URLs with a literal comma must use space-separated form or -i. For batches >10\nURLs, -i is recommended."),
         "comma/batch advice missing"

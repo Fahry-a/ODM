@@ -559,6 +559,45 @@ fn test_http_proxy_still_wired_via_transport_proxy() {
     assert!(c.is_ok(), "http proxy must be accepted");
 }
 
+/// Termux has no CA bundle at the paths openssl-probe checks. Simulate an
+/// empty platform store with SSL_CERT_FILE/DIR: reqwest's platform verifier
+/// then fails with a bare "builder error" unless fallback roots are supplied.
+#[test]
+fn test_client_builds_without_system_ca_store() {
+    static ENV_LOCK: Mutex<()> = Mutex::new(());
+    let _guard = ENV_LOCK.lock().unwrap();
+
+    let dir = std::env::temp_dir().join(format!("odm-empty-ca-{}", std::process::id()));
+    std::fs::create_dir_all(&dir).unwrap();
+    let file = dir.join("empty.pem");
+    std::fs::write(&file, b"").unwrap();
+
+    let old_file = std::env::var_os("SSL_CERT_FILE");
+    let old_dir = std::env::var_os("SSL_CERT_DIR");
+    std::env::set_var("SSL_CERT_FILE", &file);
+    std::env::set_var("SSL_CERT_DIR", &dir);
+
+    let built = new_client(ClientConfig {
+        check_certificate: true,
+        ..Default::default()
+    });
+
+    match old_file {
+        Some(v) => std::env::set_var("SSL_CERT_FILE", v),
+        None => std::env::remove_var("SSL_CERT_FILE"),
+    }
+    match old_dir {
+        Some(v) => std::env::set_var("SSL_CERT_DIR", v),
+        None => std::env::remove_var("SSL_CERT_DIR"),
+    }
+
+    assert!(
+        built.is_ok(),
+        "client must build with no system CA store: {:?}",
+        built.err()
+    );
+}
+
 #[test]
 fn test_socks5_proxy_invalid_url() {
     for u in [

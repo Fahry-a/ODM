@@ -7,6 +7,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.11.0] - 2026-11-30
+
 ### Added
 
 - One-shot downloads now always use the Rust engine. Absolute `-o` paths are split into destination directory plus filename, matching the old Go bridge.
@@ -14,11 +16,17 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
-- **Breaking:** the embedded Go core is removed. `gocore/`, the `go_engine` bridge, the Go link/constructor-patch scripts, `actions/setup-go` and the `gomod` Dependabot entry are gone; `ODM_RUST_ENGINE` no longer has any effect. Builds and releases no longer need a Go toolchain. Duplicate URLs stay deduplicated (the Go workaround could write two tasks to one path).
+- The embedded Go core is removed (build-level breaking change; CLI flags, `.odm` format, RPC surface and exit codes stay compatible). `gocore/`, the `go_engine` bridge, the Go link/constructor-patch scripts, `actions/setup-go` and the `gomod` Dependabot entry are gone; `ODM_RUST_ENGINE` no longer has any effect. Builds and releases no longer need a Go toolchain. Duplicate URLs stay deduplicated (the Go workaround could write two tasks to one path).
+- `odm update` now fetches `install.sh` from `odm.oryn.my.id` instead of `odm.orynix.id`.
 
 ### Fixed
 
 - Probing a server that ignores `Range` drains at most 1 KiB instead of the whole payload, avoiding a redundant full-body download before the real request.
+- Termux / 32-bit ARM: no more `new client: builder error` when the platform CA store is empty — bundled Mozilla roots are used as a fallback.
+- Termux / 32-bit ARM: no more `Instant::now()` panic (`EOVERFLOW`) at runtime startup; the weak musl `__clock_gettime64` symbol is served from the legacy time32 syscall on `arm`+`musl`.
+- Termux / Android: no more `dns error: failed to lookup address information: Try again` in statically linked binaries — hickory resolver is used when `/etc/resolv.conf` is absent.
+- Network errors now report the underlying DNS/connect/TLS cause instead of only `error sending request for url`.
+- Help text advertises the real `--check-certificate` flag instead of the nonexistent `--check-cert`.
 
 ## [1.10.1] - 2026-11-28
 
@@ -1041,6 +1049,7 @@ with regression tests):
 - Per-task speed limits (only global `--limit-rate` today).
 - BitTorrent / magnet links.
 
+[1.11.0]: https://github.com/Fahry-a/ODM/compare/v1.10.1...v1.11.0
 [1.10.1]: https://github.com/Fahry-a/ODM/compare/v1.10.0...v1.10.1
 [1.10.0]: https://github.com/Fahry-a/ODM/compare/v1.9.2...v1.10.0
 [1.9.2]: https://github.com/Fahry-a/ODM/compare/v1.9.1...v1.9.2

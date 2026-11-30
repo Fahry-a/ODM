@@ -17,7 +17,9 @@
 //! - `ClientConfig.HTTP2` (Go: ForceAttemptHTTP2) → reqwest: there is no
 //!   stable "disable h2 advertisement" knob; rust advertises h2 per server.
 
+use std::error::Error;
 use std::fmt;
+use std::path::Path;
 use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
@@ -110,6 +112,13 @@ pub fn new_client(mut cfg: ClientConfig) -> Result<Client, String> {
         builder = builder.http1_only();
     }
 
+    // A static musl binary on Android has no /etc/resolv.conf, so the system
+    // resolver cannot look up names. Keep hickory (it falls back to public
+    // DNS) there; elsewhere preserve the platform resolver.
+    if Path::new("/etc/resolv.conf").exists() {
+        builder = builder.no_hickory_dns();
+    }
+
     if cfg.proxy != "" {
         let px = Url::parse(&cfg.proxy).map_err(|e| format!("proxy: {e}"))?;
         match px.scheme() {
@@ -143,6 +152,18 @@ pub fn new_client(mut cfg: ClientConfig) -> Result<Client, String> {
                     "unsupported proxy scheme {:?} (use http/https/socks5/socks5h)",
                     px.scheme()
                 ))
+            }
+        }
+    }
+
+    // reqwest 0.13's platform verifier errors when no system CA store is
+    // discoverable (Termux's $PREFIX bundle is outside openssl-probe's paths),
+    // surfacing as an opaque "builder error". Fall back to bundled Mozilla
+    // roots only then; systems with a CA store keep their own trust roots.
+    if cfg.check_certificate && rustls_native_certs::load_native_certs().certs.is_empty() {
+        for der in webpki_root_certs::TLS_SERVER_ROOT_CERTS {
+            if let Ok(cert) = reqwest::Certificate::from_der(der.as_ref()) {
+                builder = builder.add_root_certificate(cert);
             }
         }
     }
@@ -375,7 +396,15 @@ impl Client {
                 }
             }
         }
-        format!("Get \"{raw_url}\": {msg}")
+        // reqwest hides the real cause (DNS/connect/TLS) behind this wrap;
+        // surface the source chain so platform failures are diagnosable.
+        let mut text = format!("Get \"{raw_url}\": {msg}");
+        let mut cause: Option<&(dyn std::error::Error + 'static)> = e.source();
+        while let Some(src) = cause {
+            text.push_str(&format!(": {src}"));
+            cause = src.source();
+        }
+        text
     }
 
     async fn do_head(&self, raw_url: &str) -> Result<Response, String> {

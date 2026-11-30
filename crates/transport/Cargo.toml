@@ -4,7 +4,9 @@ version = "0.1.0"
 edition = "2021"
 
 [dependencies]
-reqwest = { version = "0.13", default-features = false, features = ["rustls", "socks", "stream", "http2"] }
+reqwest = { version = "0.13", default-features = false, features = ["rustls", "socks", "stream", "http2", "hickory-dns"] }
+rustls-native-certs = "0.8"
+webpki-root-certs = "1"
 
 [dev-dependencies]
 tokio = { version = "1", features = ["macros", "rt", "rt-multi-thread"] }

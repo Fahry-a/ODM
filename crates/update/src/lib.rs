@@ -16,7 +16,7 @@ const GITHUB_API: &str = "https://api.github.com/repos/Fahry-a/odm/releases/late
 const HINT_CACHE_FILE: &str = ".last-update-check";
 const HINT_CACHE_DIR: &str = ".config/odm";
 const HINT_CACHE_MAX_AGE_SECS: i64 = 24 * 3600;
-const INSTALL_SCRIPT_URL: &str = "https://odm.orynix.id/install.sh";
+const INSTALL_SCRIPT_URL: &str = "https://odm.oryn.my.id/install.sh";
 
 /// `check_latest` fetches the latest release version from GitHub API.
 /// Returns the bare version string (e.g. "1.8.0") and the tarball download
