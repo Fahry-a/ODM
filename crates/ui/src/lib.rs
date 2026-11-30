@@ -17,6 +17,9 @@ pub use bar::{bar, bar_indeterminate, colorize_bar, BAR_WIDTH};
 pub use clock::bounce_position;
 pub use confirm::{confirm_batch, confirm_single, rows_from_plan, FileRow};
 pub use progress::Renderer;
-pub use render::{render_task_line, LineLayout, COL_ETA, COL_GLYPH, COL_PCT, COL_SIZE, COL_SPEED};
+pub use render::{
+    render_task_line, LineLayout, COL_CONNS, COL_ELAPSED, COL_ETA, COL_GLYPH, COL_PCT, COL_SIZE,
+    COL_SPEED,
+};
 pub use summary::{render_summary_width, status_glyph, format_file_size, format_file_size_short, format_speed, format_duration};
 pub use termsize::{renderer_size, terminal_size, MIN_TERMINAL_HEIGHT, MIN_TERMINAL_WIDTH};

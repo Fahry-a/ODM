@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+
+- Progress rows now share one fixed-column grid: the summary `Total` line uses the same size, speed, `ETA`, elapsed, connection, bar and percent columns as the per-file rows above it. The summary also shows the aggregate connection count (e.g. `[x25]`), and file rows use full `MiB` sizes with an explicit `ETA` label so the columns line up.
+
 ## [1.11.0] - 2026-11-30
 
 ### Added

@@ -1,17 +1,19 @@
 //! Rust port of `internal/ui/render.go` — the pure per-file task-line layout.
-//! Fixed column widths keep the bar glued to the right edge across frames.
+//! Fixed column widths keep the bar glued to the right edge across frames, and
+//! are shared with the summary line so every row sits on the same grid.
 
 use download::{ProgressView, TaskState};
 
 use super::ansi::{fit_width, pad_to_cells, truncate_name_to};
 use super::bar::{bar_indeterminate, colorize_bar};
 use super::color::{state_color, GREEN, GREY, RED, RESET, YELLOW};
-use super::summary::{format_duration, format_file_size_short, format_speed, status_glyph};
+use super::summary::{format_duration, format_file_size, format_speed, status_glyph};
 
 pub const COL_GLYPH: usize = 2;
-pub const COL_SIZE: usize = 14;
+pub const COL_SIZE: usize = 19; // "999.9 MiB/999.9 MiB"
 pub const COL_SPEED: usize = 12;
-pub const COL_ETA: usize = 8;
+pub const COL_ETA: usize = 12; // "ETA 00:00:09"
+pub const COL_ELAPSED: usize = 10;
 pub const COL_CONNS: usize = 6;
 pub const COL_PCT: usize = 4;
 
@@ -63,25 +65,32 @@ pub fn render_task_line(
         name_cell
     };
 
-    // Size / speed / ETA.
-    let mut size = format_file_size_short(v.bytes_done);
+    // Size / speed / ETA. Full MiB units on every row so the size column
+    // matches the summary line instead of showing a second, shorter format.
+    let mut size = format_file_size(v.bytes_done);
     if v.total_size > 0 {
         size.push('/');
-        size.push_str(&format_file_size_short(v.total_size));
+        size.push_str(&format_file_size(v.total_size));
     } else if v.total_size < 0 {
         size.push('/');
         size.push_str(UNKNOWN_GLYPH);
     }
     if v.total_size <= 0 && v.state == TaskState::Completed && v.bytes_done > 0 {
-        size = format!("{}/{}", format_file_size_short(v.bytes_done), format_file_size_short(v.bytes_done));
+        size = format!("{}/{}", format_file_size(v.bytes_done), format_file_size(v.bytes_done));
     }
-    let (mut speed, mut eta) = (format_speed(v.speed), format_duration(v.eta));
-    if v.state == TaskState::Completed {
-        // Keep the cells inside the fixed grid so completed rows' bars stay in
-        // the same column as active rows above/below.
-        speed.clear();
-        eta.clear();
-    }
+    let speed = format_speed(v.speed);
+    let eta_cell = if v.state == TaskState::Completed {
+        // Keep the blank cell inside the fixed grid so completed rows' bars
+        // stay in the same column as active rows above/below.
+        " ".repeat(COL_ETA)
+    } else {
+        fit_width(&format!("ETA {}", format_duration(v.eta)), COL_ETA)
+    };
+    let speed_cell = if v.state == TaskState::Completed {
+        " ".repeat(COL_SPEED)
+    } else {
+        fit_width(&speed, COL_SPEED)
+    };
 
     // Fixed-width connection indicator before the bar bracket.
     let mut conn_display = " ".repeat(COL_CONNS);
@@ -113,10 +122,11 @@ pub fn render_task_line(
         )
     };
 
+    let completed = v.state == TaskState::Completed;
     let mut line = match layout {
         LineLayout::Pct => fit_width(&pct_str, name_width),
         LineLayout::NoSpeedEta => {
-            if speed.is_empty() && eta.is_empty() {
+            if completed {
                 glue_size_to_bar(2 + 2 + COL_CONNS)
             } else {
                 format!(
@@ -135,16 +145,17 @@ pub fn render_task_line(
         }
         LineLayout::NamePct => format!("{}{}  {}", glyph_cell, name_cell, pct_col),
         LineLayout::Full => {
-            if speed.is_empty() && eta.is_empty() {
-                glue_size_to_bar(2 + 2 + COL_SPEED + 2 + COL_ETA + 2 + COL_CONNS)
+            if completed {
+                glue_size_to_bar(2 + 2 + COL_SPEED + 2 + COL_ETA + 2 + COL_ELAPSED + COL_CONNS)
             } else {
                 format!(
-                    "{}{}  {}  {}  {}  {}[{}]  {}",
+                    "{}{}  {}  {}  {}  {}{}[{}]  {}",
                     glyph_cell,
                     name_cell,
                     fit_width(&size, COL_SIZE),
-                    fit_width(&speed, COL_SPEED),
-                    fit_width(&eta, COL_ETA),
+                    speed_cell,
+                    eta_cell,
+                    " ".repeat(COL_ELAPSED),
                     conn_display,
                     bar,
                     pct_col,
@@ -199,7 +210,8 @@ fn colorize_bar_in_line(line: &str) -> String {
 
 /// `infoFixedWidth` — width of everything after the name in the FULL layout
 /// that does not depend on the bar width.
-pub const INFO_FIXED_WIDTH: usize = 2 + COL_SIZE + 2 + COL_SPEED + 2 + COL_ETA + 2 + COL_CONNS + 1 + 1 + 2 + COL_PCT;
+pub const INFO_FIXED_WIDTH: usize =
+    2 + COL_SIZE + 2 + COL_SPEED + 2 + COL_ETA + 2 + COL_ELAPSED + COL_CONNS + 1 + 1 + 2 + COL_PCT;
 
 /// `infoBlockWidthFor` — glyph + fixed info + bar.
 pub fn info_block_width_for(bar_width: usize) -> usize {
@@ -240,6 +252,20 @@ mod tests {
         // Same name width + bar width ⇒ the bar brackets land at the same cell.
         assert_eq!(a.find('['), b.find('['));
         assert_eq!(a.chars().count(), b.chars().count());
+    }
+
+    #[test]
+    fn full_row_uses_shared_grid_cells() {
+        let mut v = view(TaskState::Active, 1258291, 3355443, 226099, 25);
+        v.eta = Duration::from_secs(9);
+        v.filename = "odm_1.9.2_linux_amd64.tar.gz".into();
+        let s = render_task_line(&v, false, -1, 43, 30, LineLayout::Full);
+        // Full MiB sizes and an explicit ETA label; elapsed is a reserved blank
+        // cell so the summary's "+00:00:05" lands in the same column.
+        assert!(s.contains("1.2 MiB/3.2 MiB"), "{s}");
+        assert!(s.contains("220.8 KiB/s"), "{s}");
+        assert!(s.contains("ETA 00:00:09"), "{s}");
+        assert_eq!(s.find("ETA 00:00:09").unwrap() + 12 + 2 + 10, s.find("[x25]").unwrap());
     }
 
     #[test]
