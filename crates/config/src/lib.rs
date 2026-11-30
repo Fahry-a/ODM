@@ -10,7 +10,7 @@
 //!   `clap::parser::ValueSource::CommandLine`).
 //! - `map[string]string` → `std::collections::HashMap<String, String>`.
 //! - `os/exec` → n/a. `time` → `std::time`.
-//! - Go's `-sf` 2-char token (unbindable in pflag) → `normalize_args`.
+//! - negative numeric flag values folded into `flag=value` → `normalize_args`.
 
 use std::collections::{BTreeSet, HashMap};
 use std::io::{self, BufRead, BufReader, Read};
@@ -51,7 +51,7 @@ pub struct Options {
     // Balancer inputs.
     pub connections: i64,  // -c
     pub max_connection: i64, // --max-connections (ceiling; >32 warned)
-    pub split_file: i64,   // --split-file/-sf (0 = unset ⇒ Mode B)
+    pub jobs: i64,         // -j/--jobs: max parallel files (0 = unset ⇒ all URLs)
 
     // Retry / network.
     pub max_redirect: i64,
@@ -116,7 +116,7 @@ pub fn default_ptr() -> Options {
         input_file: String::new(),
         connections: DEFAULT_CONNECTIONS,
         max_connection: DEFAULT_MAX_CONN,
-        split_file: 0,
+        jobs: 0,
         max_redirect: DEFAULT_MAX_REDIRECT,
         retry: DEFAULT_RETRY,
         retry_wait: DEFAULT_RETRY_WAIT,
@@ -277,11 +277,11 @@ impl Options {
         match key {
             "connections" => set_int(val, &mut self.connections, key)?,
             "max-connections" => set_int(val, &mut self.max_connection, key)?,
-            "split-file" => {
+            "jobs" => {
                 if val.is_empty() {
-                    self.split_file = 0; // unset ⇒ Mode B
+                    self.jobs = 0; // unset ⇒ all URLs
                 } else {
-                    set_int(val, &mut self.split_file, key)?;
+                    set_int(val, &mut self.jobs, key)?;
                 }
             }
             "dir" => self.dir = val.into(),
@@ -331,11 +331,8 @@ impl Options {
         if self.connections < 1 {
             errs.push("connection budget (-c) must be at least 1".into());
         }
-        if self.split_file < 0 {
-            errs.push("--split-file must not be negative".into());
-        }
-        if self.split_file != 0 && self.split_file > self.connections {
-            errs.push("split-file (-sf) cannot be greater than the total connection budget (-c)".into());
+        if self.jobs < 0 {
+            errs.push("--jobs must not be negative".into());
         }
         if self.auto_rename && self.skip_existing {
             errs.push("--auto-rename and --skip-existing are mutually exclusive (pick one collision policy)".into());
@@ -365,9 +362,9 @@ impl Options {
             "odm" | "aria2c" | "both" | "smart" => {}
             _ => errs.push(format!("invalid --profile {} (want odm|aria2c|both|smart)", go_quote(&self.profile))),
         }
-        if self.profile != "odm" && self.profile != "smart" && self.split_file != 0 {
+        if self.profile != "odm" && self.profile != "smart" && self.jobs != 0 {
             errs.push(format!(
-                "--split-file is only valid with the odm or smart profile (got --profile {})",
+                "--jobs is only valid with the odm or smart profile (got --profile {})",
                 self.profile
             ));
         }
@@ -428,15 +425,11 @@ fn set_bool(s: &str, dst: &mut bool, key: &str) -> Result<(), String> {
 
 // --- CLI parsing (pflag → clap) ---
 
-/// `normalize_args` rewrites the documented 2-char shortcut flags that pflag
-/// cannot bind as true shorthands (only single-ASCII-char shorthands are
-/// legal). Practically: `-sf` → `--split-file`.
+/// `normalize_args` folds a negative value following a numeric flag into
+/// `flag=value` so clap doesn't read it as another flag.
 pub fn normalize_args(args: &[String]) -> Vec<String> {
-    // Numeric flags accept negative values in pflag but clap treats a bare
-    // "-7" as another flag. Fold `-c -7` into `-c=-7` before parsing so
-    // validation at the boundary reports the real problem (budget < 1).
     const NUMERIC: &[&str] = &[
-        "-c", "--connections", "-m", "--max-connections", "--split-file", "-sf", "-n", "--max-redirect",
+        "-c", "--connections", "-m", "--max-connections", "-j", "--jobs", "-n", "--max-redirect",
         "-r", "--retry", "-w", "--retry-wait", "-t", "--timeout", "-s", "--chunk-size",
         "--split", "--min-split-size", "--max-connection-per-server", "--rpc-listen-port",
     ];
@@ -449,24 +442,11 @@ pub fn normalize_args(args: &[String]) -> Vec<String> {
             && args[i + 1].starts_with('-')
             && args[i + 1][1..].chars().all(|c| c.is_ascii_digit())
         {
-            // `-sf` is a documented 2-char shorthand rewritten to the long
-            // form; folding it straight to `-sf=-7` would make clap read it
-            // as `-s f=-7` (chunk-size).
-            let flag = if a == "-sf" { "--split-file" } else { a.as_str() };
-            out.push(format!("{flag}={}", args[i + 1]));
+            out.push(format!("{}={}", a, args[i + 1]));
             i += 2;
             continue;
         }
-        match a.as_str() {
-            "-sf" => out.push("--split-file".to_string()),
-            _ => {
-                if let Some(rest) = a.strip_prefix("-sf=") {
-                    out.push(format!("--split-file={rest}"));
-                } else {
-                    out.push(a.clone());
-                }
-            }
-        }
+        out.push(a.clone());
         i += 1;
     }
     out
@@ -485,7 +465,7 @@ fn check_numeric_ranges(args: &[String]) -> Result<(), String> {
         Some(match flag {
             "-c" | "--connections" => "-c, --connections",
             "-m" | "--max-connections" => "-m, --max-connections",
-            "--split-file" | "-sf" => "--split-file",
+            "-j" | "--jobs" => "-j, --jobs",
             "-n" | "--max-redirect" => "-n, --max-redirect",
             "-r" | "--retry" => "-r, --retry",
             "-w" | "--retry-wait" => "-w, --retry-wait",
@@ -649,8 +629,8 @@ fn cli_parse(args: &[String], o: &mut Options) -> Result<(BTreeSet<String>, Vec<
         .args_override_self(true)
         // Strings
         .arg(Arg::new("connections").short('c').long("connections").action(clap::ArgAction::Set).value_parser(clap::value_parser!(i64)).help("Total connection budget"))
-        .arg(Arg::new("max-connections").short('m').long("max-connections").action(clap::ArgAction::Set).value_parser(clap::value_parser!(i64)).help("Configurable ceiling for -c/-sf; exceeding it warns"))
-        .arg(Arg::new("split-file").long("split-file").action(clap::ArgAction::Set).value_parser(clap::value_parser!(i64)).help("Parallel connections per file during batch downloads (0 = unset)"))
+        .arg(Arg::new("max-connections").short('m').long("max-connections").action(clap::ArgAction::Set).value_parser(clap::value_parser!(i64)).help("Configurable ceiling for -c; exceeding it warns"))
+        .arg(Arg::new("jobs").short('j').long("jobs").action(clap::ArgAction::Set).value_parser(clap::value_parser!(i64)).help("Max files to download in parallel per batch (0 = all URLs)"))
         .arg(Arg::new("output").short('o').long("output").action(clap::ArgAction::Set).help("Output file name (single-file mode only)"))
         .arg(Arg::new("dir").short('d').long("dir").action(clap::ArgAction::Set).help("Destination directory"))
         .arg(Arg::new("input-file").short('i').long("input-file").action(clap::ArgAction::Set).help("Read URL list from a file (one URL per line)"))
@@ -750,7 +730,7 @@ fn cli_parse(args: &[String], o: &mut Options) -> Result<(BTreeSet<String>, Vec<
 
     set_int_f!("connections", connections);
     set_int_f!("max-connections", max_connection);
-    set_int_f!("split-file", split_file);
+    set_int_f!("jobs", jobs);
     set_str_f!("output", out_file);
     set_str_f!("dir", dir);
     set_str_f!("input-file", input_file);
@@ -1078,7 +1058,7 @@ mod tests {
         let kv: HashMap<String, String> = [
             ("connections", "12"),
             ("max-connections", "64"),
-            ("split-file", "4"),
+            ("jobs", "4"),
             ("dir", "/d"),
             ("check-certificate", "false"),
             ("continue", "false"),
@@ -1098,7 +1078,7 @@ mod tests {
         o.apply(&kv).unwrap();
         assert_eq!(o.connections, 12);
         assert_eq!(o.max_connection, 64);
-        assert_eq!(o.split_file, 4);
+        assert_eq!(o.jobs, 4);
         assert_eq!(o.dir, "/d");
         assert!(!o.check_certificate);
         assert!(!o.continue_);
@@ -1114,11 +1094,11 @@ mod tests {
     }
 
     #[test]
-    fn test_apply_split_file_empty_unsets() {
+    fn test_apply_jobs_empty_unsets() {
         let mut o = default_o();
-        o.split_file = 5;
-        o.apply(&HashMap::from([("split-file".to_string(), String::new())])).unwrap();
-        assert_eq!(o.split_file, 0, "empty split-file should unset (Mode B)");
+        o.jobs = 5;
+        o.apply(&HashMap::from([("jobs".to_string(), String::new())])).unwrap();
+        assert_eq!(o.jobs, 0, "empty jobs should unset (all URLs)");
     }
 
     #[test]
@@ -1157,7 +1137,7 @@ mod tests {
             ("c=0", Box::new(|o| o.connections = 0), false),
             ("retry=-1", Box::new(|o| o.retry = -1), false),
             ("retry-wait=-1", Box::new(|o| o.retry_wait = -1), false),
-            ("sf>c", Box::new(|o| { o.connections = 4; o.split_file = 9; }), false),
+            ("jobs>c is allowed", Box::new(|o| { o.connections = 4; o.jobs = 9; }), true),
             ("bad port", Box::new(|o| o.rpc_port = 0), false),
             ("bad loglevel", Box::new(|o| o.log_level = "verbose".to_string()), false),
             ("bad checksum fmt", Box::new(|o| o.checksum = "sha256".to_string()), false),
@@ -1170,12 +1150,12 @@ mod tests {
             ("profile both", Box::new(|o| o.profile = "both".to_string()), true),
             ("profile smart", Box::new(|o| o.profile = "smart".to_string()), true),
             ("profile bogus", Box::new(|o| o.profile = "banana".to_string()), false),
-            ("sf + aria2c", Box::new(|o| { o.profile = "aria2c".to_string(); o.split_file = 4; }), false),
-            ("sf + smart", Box::new(|o| { o.profile = "smart".to_string(); o.split_file = 4; }), true),
-            ("sf + smart > c", Box::new(|o| { o.profile = "smart".to_string(); o.split_file = 9; o.connections = 4; }), false),
+            ("jobs + aria2c", Box::new(|o| { o.profile = "aria2c".to_string(); o.jobs = 4; }), false),
+            ("jobs + smart", Box::new(|o| { o.profile = "smart".to_string(); o.jobs = 4; }), true),
+            ("jobs + smart > c", Box::new(|o| { o.profile = "smart".to_string(); o.jobs = 9; o.connections = 4; }), true),
             ("split + aria2c ok", Box::new(|o| { o.profile = "aria2c".to_string(); o.split = 4; }), true),
             ("max-conn-per-server 0", Box::new(|o| { o.profile = "aria2c".to_string(); o.max_conn_per_server = 0; }), false),
-            ("sf=-1", Box::new(|o| o.split_file = -1), false),
+            ("jobs=-1", Box::new(|o| o.jobs = -1), false),
             ("listen-all with secret", Box::new(|o| { o.rpc_listen_all = true; o.rpc_secret = "tok".to_string(); }), true),
             ("listen-all with tls", Box::new(|o| { o.rpc_listen_all = true; o.rpc_tls_cert = "/a/b.crt".to_string(); o.rpc_tls_key = "/a/b.key".to_string(); }), true),
         ];
@@ -1196,7 +1176,7 @@ mod tests {
             ("odm + min-split-size via config", Box::new(|o| { let _ = o.apply(&HashMap::from([("min-split-size".to_string(), "10M".to_string())])); }), false),
             ("odm + max-conn-per-server via config", Box::new(|o| { let _ = o.apply(&HashMap::from([("max-connection-per-server".to_string(), "4".to_string())])); }), false),
             ("listen-all via config no secret", Box::new(|o| { let _ = o.apply(&HashMap::from([("rpc-listen-all".to_string(), "true".to_string())])); }), false),
-            ("sf=-1 via config", Box::new(|o| { let _ = o.apply(&HashMap::from([("split-file".to_string(), "-1".to_string())])); }), false),
+            ("jobs=-1 via config", Box::new(|o| { let _ = o.apply(&HashMap::from([("jobs".to_string(), "-1".to_string())])); }), false),
         ];
         for (name, mut_, ok) in cases {
             let mut o = default_o();
@@ -1247,10 +1227,10 @@ mod tests {
     // --- NormalizeArgs tests ---
 
     #[test]
-    fn test_normalize_args_sf() {
-        let in_args = ["-c", "16", "-sf", "4", "https://x/y", "-sf=7"];
+    fn test_normalize_args_negative_numeric() {
+        let in_args = ["-c", "16", "-j", "4", "https://x/y", "-j", "-7"];
         let out = normalize_args(&in_args.iter().map(|s| s.to_string()).collect::<Vec<_>>());
-        let want = ["-c", "16", "--split-file", "4", "https://x/y", "--split-file=7"];
+        let want = ["-c", "16", "-j", "4", "https://x/y", "-j=-7"];
         assert_eq!(out.len(), want.len());
         for (a, b) in out.iter().zip(want.iter()) {
             assert_eq!(a, b);
@@ -1259,18 +1239,18 @@ mod tests {
 
     #[test]
     fn test_normalize_args_does_not_mangle_bundled() {
-        let out = normalize_args(&["-sfx".to_string()]);
-        assert_eq!(out[0], "-sfx");
+        let out = normalize_args(&["-jfx".to_string()]);
+        assert_eq!(out[0], "-jfx");
     }
 
     // --- Setup/CaptureChanged tests ---
 
     #[test]
     fn test_setup_marks_changed() {
-        let o = setup(&["-c".to_string(), "9".into(), "-sf".to_string(), "3".into()]).unwrap();
+        let o = setup(&["-c".to_string(), "9".into(), "-j".to_string(), "3".into()]).unwrap();
         assert!(o.is_set("connections"), "connections should be marked changed");
         assert!(!o.is_set("quiet"));
-        assert!(o.is_set("split-file"), "split-file (via -sf) should be marked changed");
+        assert!(o.is_set("jobs"), "jobs (via -j) should be marked changed");
         assert_eq!(o.connections, 9);
     }
 

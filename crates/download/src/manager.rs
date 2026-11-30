@@ -18,7 +18,6 @@ pub struct ExecOptions {
     pub dir: String,
     pub out_file: String, // single-file override (-o)
     pub connections: i32,
-    pub split_file: i32,
     pub retry: i32,
     pub retry_wait: Duration,
     pub continue_: bool,

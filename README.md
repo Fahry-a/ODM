@@ -117,11 +117,11 @@ man odm
 # Single file, 16 parallel connections
 odm -c 16 https://example.com/big.iso
 
-# Batch: 1 connection per file, files run in parallel
+# Batch: -c is split across all URLs (16 → [6,5,5] here)
 odm -c 16 https://example.com/a.tar.gz https://example.com/b.tar.gz https://example.com/c.tar.gz
 
-# Batch with explicit split: 4 connections per file, 4 files at a time
-odm -c 16 -sf 4 https://example.com/a.tar.gz https://example.com/b.tar.gz ...
+# Batch with only 2 files active: 16 → [8,8], the rest queue
+odm -c 16 -j 2 https://example.com/a.tar.gz https://example.com/b.tar.gz ...
 
 # From an input file (one URL per line, '#' comments and blanks skipped)
 odm -i urls.txt
@@ -129,15 +129,15 @@ odm -i urls.txt
 
 ---
 
-## Connection Balancer (`-c`, `-sf`)
+## Connection Balancer (`-c`, `-j`)
 
-`-c` is the **total** parallel-connection budget. How it's used depends on the mode:
+`-c` is the **total** parallel-connection budget, split across the active files:
 
-| Mode | Condition | What `-c` controls | Per-file connections |
-|------|-----------|-------------------|---------------------|
-| **A** | one URL | whole budget → the one file | `min(-c, --max-connections)` |
-| **B** | many URLs, no `-sf` | how many files run **in parallel** | 1 each |
-| **C** | many URLs + `-sf N` | `floor(-c / N)` files in parallel | N (remainder to first files) |
+| Case | Active files | Connections per file |
+|------|--------------|----------------------|
+| one URL | 1 | whole budget |
+| many URLs, `-j` unset | all URLs | `floor(-c / N)`, remainder to the first files |
+| many URLs, `-j M` | at most M | `floor(-c / M)`, the rest queue |
 
 `--max-connections` (default 32) is a soft ceiling — exceeding it prints a warning. Files without HTTP range support get 1 connection; the freed budget is redistributed to the other files.
 
@@ -201,7 +201,7 @@ Format is `key = value`, one per line, `#` for comments. Key names match CLI lon
 |------|-------------|---------|
 | `-c`, `--connections N` | Total connection budget | 5 |
 | `-m`, `--max-connections N` | Soft ceiling (warns above) | 32 |
-| `--split-file`, `-sf N` | Connections per file in batch | 1 each |
+| `-j`, `--jobs N` | Max files in parallel per batch | all URLs |
 | `-o`, `--output NAME` | Output filename (single-file only) | — |
 | `-d`, `--dir PATH` | Destination directory | cwd |
 | `-i`, `--input-file FILE` | Read URLs from file | — |

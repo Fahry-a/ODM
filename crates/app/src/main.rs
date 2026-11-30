@@ -263,7 +263,7 @@ async fn run_inner(argv: &[String]) -> Result<i32, AppErr> {
     // clamp, not wrap (a wrapped negative would fail validation instead of
     // producing the documented "above ceiling" warning).
     let i32_clamp = |v: i64| v.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
-    let plan = scheduler::compute(i32_clamp(o.connections), &files, i32_clamp(o.split_file), i32_clamp(o.max_connection))
+    let plan = scheduler::compute(i32_clamp(o.connections), &files, i32_clamp(o.jobs), i32_clamp(o.max_connection))
         .map_err(|e| AppErr { code: exit_code::EXIT_GENERAL, msg: e })?;
     if !plan.warning.is_empty() {
         logger.warn(format_args!("{}", plan.warning));
@@ -287,7 +287,7 @@ async fn run_inner(argv: &[String]) -> Result<i32, AppErr> {
     }
 
     if o.dry_run {
-        print_dry_run(&o, &plan, &sizes);
+        print_dry_run(&plan, &sizes);
         return Ok(0);
     }
 
@@ -512,7 +512,6 @@ fn build_exec_options(o: &config::Options) -> Result<ExecOptions, AppErr> {
         dir,
         out_file: o.out_file.clone(),
         connections: o.connections.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
-        split_file: o.split_file.clamp(i32::MIN as i64, i32::MAX as i64) as i32,
         retry: o.retry as i32,
         retry_wait: Duration::from_secs(o.retry_wait.max(0) as u64),
         continue_: o.continue_,
@@ -571,7 +570,7 @@ async fn resolve_profile(
     })
 }
 
-fn print_dry_run(o: &config::Options, plan: &Plan, sizes: &HashMap<String, i64>) {
+fn print_dry_run(plan: &Plan, sizes: &HashMap<String, i64>) {
     println!("dry-run: probe + allocation only, nothing downloaded");
     let all: Vec<_> = plan.parallel.iter().chain(plan.queued.iter()).collect();
     let mut total = 0i64;
@@ -589,7 +588,7 @@ fn print_dry_run(o: &config::Options, plan: &Plan, sizes: &HashMap<String, i64>)
     } else {
         println!("would download {} file(s), total unknown ({known}/{} sized)", all.len(), all.len());
     }
-    let mode = if all.len() == 1 { "A" } else if o.split_file > 0 { "C" } else { "B" };
+    let mode = if all.len() == 1 { "A" } else { "batch" };
     print!("balancer mode {mode}: {} parallel", plan.parallel.len());
     if !plan.queued.is_empty() {
         print!(", {} queued", plan.queued.len());
@@ -644,11 +643,7 @@ fn confirm_plan(
             .map_err(|e| AppErr { code: exit_code::EXIT_GENERAL, msg: e.to_string() });
     }
     let rows = ui::rows_from_plan(plan, sizes, profiles, reasons, o.profile == "smart");
-    let conns_per_file = if o.split_file > 0 {
-        o.split_file as i32
-    } else {
-        plan.parallel.first().map(|a| a.connections).unwrap_or(1)
-    };
+    let conns_per_file = plan.parallel.first().map(|a| a.connections).unwrap_or(1);
     confirm_batch(&mut inp, &mut *out, &rows, conns_per_file, plan.parallel.len(), o.urls.len(), use_color)
         .map_err(|e| AppErr { code: exit_code::EXIT_GENERAL, msg: e.to_string() })
 }
@@ -757,7 +752,7 @@ Usage:
 Connection budget (the Balancer auto-splits -c across files):
   -c, --connections  total parallel-connection budget        (default 5)
   -m, --max-connections  ceiling; exceeding it just warns     (default 32)
-      --split-file/-sf  connections per file in batch mode   (unset = 1 per file)
+  -j, --jobs N        max files in parallel per batch        (default all URLs)
 
 Inputs / output:
   -o, --output NAME   output filename (single-file only)

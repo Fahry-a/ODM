@@ -12,7 +12,7 @@ use tokio::sync::mpsc::{self, Receiver, Sender};
 use super::ansi::{display_width, truncate_visible_width};
 use super::bar::BAR_WIDTH;
 use super::clock::bounce_position;
-use super::render::{render_task_line, LineLayout, COL_GLYPH};
+use super::render::{render_task_line, LineLayout, COL_CONNS, COL_GLYPH, COL_PCT, COL_SIZE};
 use super::summary::{render_summary, render_summary_width};
 use super::termsize::renderer_size;
 
@@ -320,9 +320,11 @@ impl Renderer {
                     elapsed,
                     stats.bytes_done,
                     stats.total_size,
+                    stats.connections,
                     self.use_color,
                     width,
                     bar_w,
+                    name_w,
                 ),
                 width,
             ));
@@ -352,7 +354,10 @@ impl Renderer {
         st.last_non_tty_flush = Some(now);
         st.last_logged_key = key;
         let elapsed = st.started_at.map(|t| now.saturating_duration_since(t)).unwrap_or_default();
-        let summary = render_summary(stats.completed, stats.total, stats.speed, stats.max_eta, elapsed, stats.bytes_done, stats.total_size, self.use_color);
+        let summary = render_summary(
+            stats.completed, stats.total, stats.speed, stats.max_eta, elapsed,
+            stats.bytes_done, stats.total_size, stats.connections, self.use_color,
+        );
         let mut out = String::new();
         if full {
             out.push_str("---\n");
@@ -453,6 +458,7 @@ pub struct ViewStats {
     pub max_eta: Duration,
     pub bytes_done: i64,
     pub total_size: i64,
+    pub connections: i32,
 }
 
 pub fn aggregate(view: &[ProgressView]) -> ViewStats {
@@ -464,6 +470,7 @@ pub fn aggregate(view: &[ProgressView]) -> ViewStats {
         }
         st.total += 1;
         st.bytes_done += v.bytes_done;
+        st.connections += v.connections;
         if v.total_size > 0 {
             st.total_size += v.total_size;
         }
@@ -498,8 +505,10 @@ pub fn layout_for(term_width: usize) -> (usize, usize, usize, LineLayout) {
         (bar, name, min, LineLayout::Full)
     } else if term_width >= 66 {
         let bar = 20usize;
-        let name = term_width.saturating_sub((COL_GLYPH + 2 + 14 + 2 + 6 + 1 + bar + 1 + 2 + 4) + 1);
-        let min = COL_GLYPH + (2 + 14 + 2 + 6 + 1 + 1 + 2 + 4) + bar + 1;
+        let name = term_width.saturating_sub(
+            (COL_GLYPH + 2 + COL_SIZE + 2 + COL_CONNS + 1 + bar + 1 + 2 + COL_PCT) + 1,
+        );
+        let min = COL_GLYPH + (2 + COL_SIZE + 2 + COL_CONNS + 1 + 1 + 2 + COL_PCT) + bar + 1;
         (bar, name, min, LineLayout::NoSpeedEta)
     } else if term_width >= 36 {
         let bar = 10usize;
@@ -575,6 +584,16 @@ mod tests {
     }
 
     #[test]
+    fn aggregate_sums_connections_per_file() {
+        let mut a = view("a", TaskState::Active, 10, 100);
+        a.connections = 25;
+        let mut b = view("b", TaskState::Active, 10, 100);
+        b.connections = 7;
+        let st = aggregate(&[a, b]);
+        assert_eq!(st.connections, 32);
+    }
+
+    #[test]
     fn layout_tiers_degrade_monotonically() {
         assert_eq!(layout_for(120).3, LineLayout::Full);
         assert_eq!(layout_for(70).3, LineLayout::NoSpeedEta);
@@ -587,7 +606,7 @@ mod tests {
     fn final_frame_retains_completed_task() {
         let buf = SharedBuf(Arc::new(Mutex::new(Vec::new())));
         let mut r = Renderer::new_with_writer(buf.clone(), true, false);
-        r.set_size_fn(|| (100, 24));
+        r.set_size_fn(|| (160, 24)); // wide enough to keep the short filename intact
         let v = view("a", TaskState::Active, 50, 100);
         r.frame(Some(&[v]), None);
         r.frame(None, None); // final frame: cache only

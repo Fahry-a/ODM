@@ -647,32 +647,24 @@ mod tests {
         let files = |n: usize| (0..n).map(|_| FileInput { url: "u".into(), supports_range: true }).collect::<Vec<_>>();
         let total = |p: &Plan| p.parallel.iter().map(|a| a.connections).sum::<i32>();
 
-        // Mode A.
+        // One file: whole budget.
         let p = compute(16, &files(1), 0, 32).unwrap();
         assert_eq!(p.parallel.len(), 1);
         assert_eq!(p.parallel[0].connections, 16);
-        assert_eq!(p.queued.len(), 0);
-        let p = compute(100, &files(1), 0, 32).unwrap();
-        assert_eq!(p.parallel[0].connections, 32);
-        assert!(!p.warning.is_empty());
-        // Mode B.
-        let p = compute(16, &files(16), 0, 32).unwrap();
-        assert_eq!(p.parallel.len(), 16);
-        assert_eq!(p.queued.len(), 0);
-        let p = compute(8, &files(16), 0, 32).unwrap();
-        assert_eq!(p.parallel.len(), 8);
-        assert_eq!(p.queued.len(), 8);
-        let p = compute(64, &files(64), 0, 32).unwrap();
-        assert_eq!(p.parallel.len(), 32);
-        assert_eq!(p.queued.len(), 32);
-        // Mode C.
-        let p = compute(16, &files(10), 5, 32).unwrap();
-        assert_eq!(p.parallel.len(), 3);
-        assert_eq!(p.queued.len(), 7);
+        assert!(p.queued.is_empty());
+
+        // Default: budget split over every URL.
+        let p = compute(16, &files(4), 0, 32).unwrap();
+        assert_eq!(p.parallel.len(), 4);
         assert_eq!(total(&p), 16);
-        // Validation.
+
+        // -j caps active files; the rest queue.
+        let p = compute(16, &files(4), 2, 32).unwrap();
+        assert_eq!(p.parallel.len(), 2);
+        assert_eq!(p.queued.len(), 2);
+        assert_eq!(total(&p), 16);
+
         assert!(compute(0, &files(1), 0, 32).is_err());
-        assert!(compute(4, &files(8), 5, 32).is_err());
     }
 }
 

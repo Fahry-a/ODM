@@ -37,9 +37,9 @@ const installCmds = [
 ]
 
 const modeRows = [
-  { mode: 'A', when: 'one URL', controls: 'whole budget → the file', per: 'min(-c, 32)' },
-  { mode: 'B', when: 'many URLs, no -sf', controls: 'files in parallel', per: '1' },
-  { mode: 'C', when: 'many URLs + -sf N', controls: 'floor(-c / N) files at once', per: 'N + remainder' },
+  { mode: 'single', when: 'one URL', controls: 'whole budget → the file', per: '-c' },
+  { mode: 'batch', when: 'many URLs, -j unset', controls: 'all URLs active', per: 'floor(-c / N) + remainder' },
+  { mode: 'jobs', when: 'many URLs + -j M', controls: 'at most M files active', per: 'floor(-c / M), rest queue' },
 ]
 
 const profiles = [
@@ -60,7 +60,7 @@ const rpcRows = [
 
 const flags = [
   { flag: '-c, --connections', meaning: 'total connection budget', def: '5' },
-  { flag: '-sf, --split-file', meaning: 'connections per file in batch mode', def: 'unset (1)' },
+  { flag: '-j, --jobs', meaning: 'max files in parallel per batch', def: 'all URLs' },
   { flag: '-s, --chunk-size', meaning: 'work-stealing chunk size', def: '4M' },
   { flag: '--profile', meaning: 'engine: odm | aria2c | both | smart', def: 'odm' },
   { flag: '-x, --continue', meaning: 'resume via .odm control file', def: 'on' },
@@ -131,9 +131,9 @@ const cliGroups = [
   {
     title: 'Connection budget and scheduling',
     rows: [
-      ['-c, --connections', 'The total parallel-connection budget. ODM allocates it across files and chunks by scheduler mode (A/B/C, see Balancer & scheduling). Default: 5.'],
+      ['-c, --connections', 'The total parallel-connection budget, split across active files (see Balancer & scheduling). Default: 5.'],
       ['-m, --max-connections', 'Soft ceiling for the budget; exceeding it only prints a warning. Default: 32. Some servers treat >~30 concurrent connections from one IP as abusive; raise it on LANs / local CDNs.'],
-      ['-sf, --split-file', 'Connections per active file in batch mode. Unset means 1 per file; with -c 16 -sf 4, four files run at once.'],
+      ['-j, --jobs', 'Maximum files to run in parallel in a batch. Unset means all URLs; with -c 16 -j 2, two files run at once with 8 connections each and the rest queue.'],
       ['-s, --chunk-size', 'Work-stealing chunk size, e.g. 4M. Default: 4M. Smaller chunks rebalance faster; larger chunks reduce overhead.'],
       ['--profile', 'Select odm, aria2c, both, or smart. Smart probes each URL and chooses an engine.'],
       ['--split', 'Aria2c-style segment count for the aria2c profile. Default: 5.'],
@@ -209,7 +209,7 @@ const rpcEvents = [
 ]
 
 const configKeys = [
-  ['connections / max-connections / split-file', 'the balancer budget (defaults 5 / 32 / unset)'],
+  ['connections / max-connections / jobs', 'the balancer budget (defaults 5 / 32 / all URLs)'],
   ['dir / output', 'destination directory (default cwd) / output name (single-file only)'],
   ['max-redirect / retry / retry-wait / timeout', '5 / 3 / 2 / 30'],
   ['user-agent / header / load-cookies / referer', 'request identity and custom headers'],
@@ -284,11 +284,11 @@ cargo build --release --locked -p odm</code></pre>
 
       <section id="docs-balancer" class="docs-block">
         <h2>Balancer &amp; scheduling</h2>
-        <p>What <code>-c</code> controls depends on how many URLs you pass and whether <code>-sf</code> is set. The balancer picks one of three modes on every scheduling pass:</p>
+        <p><code>-c</code> is the total connection budget, split across the files that are active at once. <code>-j</code> caps how many files that is:</p>
         <table class="docs-table"><tbody>
-          <tr><th scope="row">Mode A</th><td>one URL (<code>-sf</code> ignored): the whole budget goes to the one file, capped at <code>min(-c, --max-connections)</code>.</td></tr>
-          <tr><th scope="row">Mode B</th><td>many URLs, no <code>-sf</code>: <code>-c</code> decides how many files run in parallel, 1 connection each.</td></tr>
-          <tr><th scope="row">Mode C</th><td>many URLs + <code>-sf N</code>: <code>floor(-c / N)</code> files run in parallel with N connections each; the remainder is distributed to the first files.</td></tr>
+          <tr><th scope="row">one URL</th><td>the whole budget goes to the one file.</td></tr>
+          <tr><th scope="row">many URLs, <code>-j</code> unset</th><td>all URLs are active; each gets <code>floor(-c / N)</code> connections, with the remainder handed to the first files.</td></tr>
+          <tr><th scope="row">many URLs + <code>-j M</code></th><td>at most M files are active with <code>floor(-c / M)</code> connections each; the rest queue and use the freed budget as they start.</td></tr>
         </tbody></table>
         <p>Files that do not support HTTP range requests — the probe falls back HEAD → ranged GET → single-stream — are given exactly one connection, and the freed budget is redistributed to the other files in the same pass.</p>
         <p><code>--max-connections</code> (default 32) is a soft ceiling: going above it only prints a warning, because many CDNs treat more than ~30 concurrent connections from one IP as abusive. Power users on a LAN or local CDN can raise it.</p>
@@ -401,11 +401,11 @@ limit-rate = 0</code></pre>
         <pre class="block"><code># single file, 16 parallel connections
 odm -c 16 https://files.test.xyz/file.tar.gz
 
-# batch: default -c 5 → 5 files at a time, 1 connection each
-odm url1 url2 url3 url4 url5 url6
+# batch: -c 5 is split across all URLs (2 + 1 + 1 + 1 here)
+odm url1 url2 url3 url4 url5
 
-# 8 connections split 4 per file → 2 files at a time, resume, logs only
-odm -c 8 -sf 4 -x -q -i list.txt
+# 8 connections across 2 files at a time → resume, logs only
+odm -c 8 -j 2 -x -q -i list.txt
 
 # throttle to 5 MiB/s aggregate and verify sha256 after completion
 odm --limit-rate 5M --checksum sha256:9f86... https://files.test.xyz/x.iso
@@ -419,7 +419,7 @@ odm --rpc --rpc-secret hunter2 --rpc-listen-port 6900 -d ~/Downloads</code></pre
         <h2>Operations playbook</h2>
         <p>Use these patterns when ODM runs unattended in shells, cron, systemd user units, or a GUI wrapper. The core rule is to keep human UI and machine output separate: terminal users get the animated progress renderer, while automation should use quiet mode, logs, session JSONL, or RPC snapshots.</p>
         <div class="docs-cards">
-          <article><h3>Batch queues</h3><p>Keep large URL sets in <code>-i urls.txt</code>, use <code>--skip-existing</code> for repeatable jobs, and choose <code>-sf</code> only when each active file deserves multiple connections.</p></article>
+          <article><h3>Batch queues</h3><p>Keep large URL sets in <code>-i urls.txt</code>, use <code>--skip-existing</code> for repeatable jobs, and set <code>-j</code> when fewer files should run at once.</p></article>
           <article><h3>Daemons</h3><p>Start with <code>odm --rpc -d ~/Downloads</code>, bind loopback by default, and use <code>odm.tellActive</code>, <code>tellWaiting</code>, and <code>tellStopped</code> for dashboards.</p></article>
           <article><h3>Slow networks</h3><p>Prefer <code>--profile smart</code>, set <code>--limit-rate</code> below your link capacity, and let 429 adaptive back-off reduce aggregate pressure automatically.</p></article>
           <article><h3>Reliable archives</h3><p>Pair <code>-x</code> with <code>--checksum-url</code> or Metalink metadata so both resumed chunks and the final artifact are verified before a job exits 0.</p></article>
