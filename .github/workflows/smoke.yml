@@ -58,12 +58,14 @@ jobs:
       - name: Install qemu for 32-bit targets
         if: matrix.qemu != ''
         run: |
+          # 26.04 turned qemu-user-static into a virtual package; qemu-user works on both.
           sudo apt-get update -qq
-          sudo apt-get install -y -qq qemu-user-static
+          sudo apt-get install -y -qq qemu-user
 
       - name: Download artifact
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          GH_REPO: ${{ github.repository }}
         run: gh release download "${{ steps.tag.outputs.tag }}" --pattern "odm_*_${{ matrix.asset }}.tar.gz" --dir .
 
       - name: Unpack
