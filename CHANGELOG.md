@@ -7,6 +7,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- Release notes now end with a `## Merged pull requests` section listing every PR merged since the previous tag as `title by @author in #N`.
+
 ### Changed
 
 - **Breaking:** `-sf/--split-file` and the config key `split-file` are replaced by `-j/--jobs`. `jobs` limits how many files run in parallel (default: all URLs), instead of setting connections per file. `-c` is now split across every active file: with 3 URLs and `-c 25` each file gets `[9,8,8]` connections instead of `[1,1,1]`. Use `-j 2` to run only two files at a time (`[13,12]`), or `-j 1` to give the whole budget to one file and queue the rest.
