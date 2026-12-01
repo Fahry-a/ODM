@@ -40,6 +40,9 @@ jobs:
           [ -n "$VERSION_RUST" ] || { echo "::error::Could not extract version from crates/version/lib.rs"; exit 1; }
           bash .github/scripts/verify-version.sh "$VERSION_RUST"
 
+      - name: Check version reference updater
+        run: bash .github/scripts/test-update-release-version.sh
+
       - name: Clippy
         run: cargo clippy --workspace --all-targets --locked
 

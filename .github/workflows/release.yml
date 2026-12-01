@@ -219,3 +219,39 @@ jobs:
           arch: ${{ matrix.arch }}
           overwrite: ${{ github.event_name == 'workflow_dispatch' && inputs.overwrite || false }}
           token: ${{ secrets.FOENUI_UPLOAD_TOKEN }}
+
+  docs:
+    name: Sync documented version
+    # Only after the release exists, so the README never points at an
+    # unpublished tag. Committing to main re-triggers auto-tag.yml, which
+    # sees the tag already exists and skips — no release loop.
+    needs: [meta, release]
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: main
+
+      - name: Update version references
+        run: bash .github/scripts/update-release-version.sh "${{ needs.meta.outputs.version }}"
+
+      - name: Commit to main
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add README.md docs/public/install.sh docs/src/App.vue docs/src/pages/HomePage.vue docs/src/pages/DocsPage.vue
+          git diff --cached --quiet && { echo "No version references changed"; exit 0; }
+          git commit -m "docs: sync version references to v${{ needs.meta.outputs.version }}"
+          # AUR publish commits PKGBUILD to main around the same time; rebase
+          # onto the latest main instead of losing that push race.
+          for attempt in 1 2 3; do
+            git fetch origin main
+            git rebase origin/main || git rebase --abort
+            if git push origin HEAD:main; then
+              echo "Pushed version reference updates to main"
+              exit 0
+            fi
+            sleep 2
+          done
+          echo "::error::Could not push version reference updates to main"
+          exit 1
