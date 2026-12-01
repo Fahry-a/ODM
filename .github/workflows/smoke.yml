@@ -50,14 +50,22 @@ jobs:
     steps:
       - name: Resolve tag
         id: tag
+        env:
+          TAG: ${{ inputs.tag || github.event.release.tag_name }}
         run: |
-          tag="${{ inputs.tag }}"
-          if [ -z "$tag" ]; then tag="${{ github.event.release.tag_name }}"; fi
-          echo "tag=$tag" >> "$GITHUB_OUTPUT"
+          set -euo pipefail
+          # Only release tags reach shell commands below; reject anything else.
+          if [[ ! "$TAG" =~ ^v[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$ ]]; then
+            echo "::error::Invalid release tag: $TAG"
+            exit 1
+          fi
+          echo "tag=$TAG" >> "$GITHUB_OUTPUT"
+          echo "version=${TAG#v}" >> "$GITHUB_OUTPUT"
 
       - name: Install qemu for 32-bit targets
         if: matrix.qemu != ''
         run: |
+          set -euo pipefail
           # 26.04 turned qemu-user-static into a virtual package; qemu-user works on both.
           sudo apt-get update -qq
           sudo apt-get install -y -qq qemu-user
@@ -66,35 +74,55 @@ jobs:
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           GH_REPO: ${{ github.repository }}
-        run: gh release download "${{ steps.tag.outputs.tag }}" --pattern "odm_*_${{ matrix.asset }}.tar.gz" --dir .
-
-      - name: Unpack
+          TAG: ${{ steps.tag.outputs.tag }}
+          ASSET: ${{ matrix.asset }}
         run: |
-          tar xzf odm_*_${{ matrix.asset }}.tar.gz
+          set -euo pipefail
+          gh release download "$TAG" \
+            --pattern "odm_*_${ASSET}.tar.gz" \
+            --pattern "checksums.txt" \
+            --dir .
+          ls -1 odm_*_${ASSET}.tar.gz checksums.txt
+
+      - name: Verify checksum and unpack
+        env:
+          ASSET: ${{ matrix.asset }}
+        run: |
+          set -euo pipefail
+          tarball=$(ls odm_*_${ASSET}.tar.gz)
+          grep -F "  $tarball" checksums.txt > wanted.sha256
+          if command -v sha256sum >/dev/null 2>&1; then
+            sha256sum -c wanted.sha256
+          else
+            shasum -a 256 -c wanted.sha256
+          fi
+          tar xzf "$tarball"
           chmod +x odm
           xattr -d com.apple.quarantine odm 2>/dev/null || true
 
       - name: Version and help
         env:
           QEMU: ${{ matrix.qemu }}
+          EXPECTED: odm/${{ steps.tag.outputs.version }}
         run: |
-          if [ -n "$QEMU" ]; then
-            $QEMU ./odm --version
-            $QEMU ./odm --help | head -3
-          else
-            ./odm --version
-            ./odm --help | head -3
-          fi
+          set -euo pipefail
+          got=$($QEMU ./odm --version)
+          $QEMU ./odm --help > help.txt
+          [ "$got" = "$EXPECTED" ] || { echo "::error::--version is '$got', expected '$EXPECTED'"; exit 1; }
+          grep -qF "odm $EXPECTED" help.txt
+          grep -q -- '--version' help.txt
 
-      # Native runners only: exercise probe, arg parsing and a real download.
+      # All artifacts: exercise probe, arg parsing and a real download.
       - name: Local download
-        if: matrix.qemu == ''
+        env:
+          QEMU: ${{ matrix.qemu }}
         shell: bash
         run: |
+          set -euo pipefail
           printf 'hello odm smoke\n' > fixture.bin
           python3 -m http.server 18765 --bind 127.0.0.1 >/dev/null 2>&1 &
           server=$!
           trap 'kill $server 2>/dev/null || true' EXIT
           sleep 2
-          ./odm -y -q -o got.bin http://127.0.0.1:18765/fixture.bin
+          $QEMU ./odm -y -q -o got.bin http://127.0.0.1:18765/fixture.bin
           cmp fixture.bin got.bin
