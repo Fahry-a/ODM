@@ -85,7 +85,7 @@ import DownloadAnimation from '../components/DownloadAnimation.vue'
 <!-- hero declaration -->
 <section class="hero hero-grid">
   <h1>ONE BUDGET<span class="verb" aria-hidden="true">.</span> SPLIT IT <span class="verb">SENSIBLY</span>.</h1>
-  <p class="hero-sub">A CLI download manager in Go that takes one connection budget and splits it sensibly — across files, across engines, across mirrors. Inspired by aria2c. Written in Go.</p>
+  <p class="hero-sub">A CLI download manager in Rust that takes one connection budget and splits it sensibly — across files, across engines, across mirrors. Inspired by aria2c. Written in Rust.</p>
   <DownloadAnimation />
   <ul class="hero-meta tnum">
     <li v-for="item in heroMeta" :key="item">{{ item }}</li>

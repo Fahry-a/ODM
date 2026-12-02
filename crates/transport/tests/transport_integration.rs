@@ -284,6 +284,54 @@ async fn test_redirect_limit() {
     assert!(c.probe(&url).await.is_err());
 }
 
+/// Redirects twice to a final 200 with a body.
+fn serve_two_redirects() -> String {
+    let ln = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", ln.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in ln.incoming() {
+            let mut s = match stream {
+                Ok(s) => s,
+                Err(_) => break,
+            };
+            std::thread::spawn(move || {
+                let head = read_headers(&mut s);
+                let path = String::from_utf8_lossy(&head)
+                    .split_whitespace()
+                    .nth(1)
+                    .unwrap_or("/")
+                    .to_string();
+                if path == "/final" {
+                    let _ = s.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok");
+                } else {
+                    let target = if path == "/" { "/one" } else { "/final" };
+                    let resp = format!(
+                        "HTTP/1.1 302 Found\r\nLocation: {target}\r\nConnection: close\r\nContent-Length: 0\r\n\r\n"
+                    );
+                    let _ = s.write_all(resp.as_bytes());
+                }
+            });
+        }
+    });
+    url
+}
+
+#[tokio::test]
+async fn test_redirect_budget_is_per_request_not_per_client() {
+    let url = serve_two_redirects();
+    let c = new_client(ClientConfig { max_redirect: 3, ..Default::default() }).unwrap();
+    // With a shared counter, the third request has already spent the budget
+    // (2+2 redirects) and fails; the budget must reset per redirect chain.
+    for _ in 0..4 {
+        let resp = match c.new_get_request(&url).send().await {
+            Ok(r) => r,
+            Err(e) => panic!("redirect request failed: {e:?}"),
+        };
+        assert_eq!(resp.status().as_u16(), 200);
+        assert_eq!(&resp.bytes().await.unwrap()[..], b"ok");
+    }
+}
+
 // --- SOCKS5 proxy tests ---
 
 const SOCKS_ATYP_IPV4: u8 = 0x01;

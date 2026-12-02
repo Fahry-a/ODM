@@ -36,3 +36,32 @@ pub fn choose_profile(c: ServerCapabilities) -> (String, String) {
     }
     ("aria2c".to_string(), "default h2".to_string())
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    fn caps(size: i64, range: bool, h2: bool, conns: i32) -> ServerCapabilities {
+        ServerCapabilities {
+            total_size: size,
+            supports_range: range,
+            single_stream: false,
+            http2_ready: h2,
+            conns,
+        }
+    }
+
+    #[test]
+    fn chooses_profile_by_capabilities() {
+        let mib = 1 << 20;
+        assert_eq!(choose_profile(caps(4 * mib, true, true, 16)).0, "odm");
+        assert_eq!(choose_profile(caps(100 * mib, true, false, 16)).0, "odm");
+        assert_eq!(choose_profile(caps(100 * mib, true, true, 2)).0, "odm");
+        assert_eq!(choose_profile(caps(100 * mib, false, true, 16)).0, "odm");
+        assert_eq!(choose_profile(caps(100 * mib, true, true, 8)).0, "aria2c");
+        assert_eq!(choose_profile(caps(300 * mib, true, true, 8)).0, "both");
+        let mut single = caps(100 * mib, true, true, 16);
+        single.single_stream = true;
+        assert_eq!(choose_profile(single).0, "odm");
+    }
+}

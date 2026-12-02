@@ -72,3 +72,21 @@ pub fn parse_checksum_sidecar(s: String) -> Result<String, Error> {
     }
     Ok(format!("{}:{}", algo.to_lowercase(), hex_str.to_lowercase()))
 }
+
+#[cfg(test)]
+mod tests {
+    use super::parse_checksum_sidecar;
+
+    #[test]
+    fn parses_sidecar_forms() {
+        let sha = "a".repeat(64);
+        assert_eq!(parse_checksum_sidecar(format!("sha256:{sha}")).unwrap(), format!("sha256:{sha}"));
+        assert_eq!(parse_checksum_sidecar(format!("{sha}  file.iso")).unwrap(), format!("sha256:{sha}"));
+        assert_eq!(
+            parse_checksum_sidecar(format!("{:x}", 0u128)).unwrap_err().to_string(),
+            "unrecognised digest form \"0\""
+        );
+        assert!(parse_checksum_sidecar("crc32:deadbeef".to_string()).is_err());
+        assert!(parse_checksum_sidecar("".to_string()).is_err());
+    }
+}

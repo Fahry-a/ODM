@@ -384,12 +384,24 @@ impl Options {
         {
             errs.push("--split / --min-split-size / --max-connection-per-server are only valid with --profile aria2c|both|smart".into());
         }
-        if self.rpc_listen_all
-            && self.rpc_secret.is_empty()
-            && self.rpc_tls_cert.is_empty()
-            && self.rpc_tls_key.is_empty()
-        {
-            errs.push("--rpc-listen-all requires --rpc-secret or TLS (--rpc-tls-cert/--rpc-tls-key) for authentication".into());
+        // TLS encrypts the transport but does not authenticate callers: an
+        // exposed daemon must always have a shared secret.
+        if self.rpc_listen_all && self.rpc_secret.is_empty() {
+            errs.push("--rpc-listen-all requires --rpc-secret (TLS is not authentication)".into());
+        }
+        // These values are narrowed to i32 by the task/engine layers; reject
+        // out-of-range input at the config boundary instead of truncating it.
+        for (name, value) in [
+            ("--connections", self.connections),
+            ("--jobs", self.jobs),
+            ("--retry", self.retry),
+            ("--max-redirect", self.max_redirect),
+            ("--split", self.split),
+            ("--max-connection-per-server", self.max_conn_per_server),
+        ] {
+            if value > i32::MAX as i64 {
+                errs.push(format!("{name} is too large (max {})", i32::MAX));
+            }
         }
         if errs.is_empty() {
             Ok(())
@@ -1157,7 +1169,14 @@ mod tests {
             ("max-conn-per-server 0", Box::new(|o| { o.profile = "aria2c".to_string(); o.max_conn_per_server = 0; }), false),
             ("jobs=-1", Box::new(|o| o.jobs = -1), false),
             ("listen-all with secret", Box::new(|o| { o.rpc_listen_all = true; o.rpc_secret = "tok".to_string(); }), true),
-            ("listen-all with tls", Box::new(|o| { o.rpc_listen_all = true; o.rpc_tls_cert = "/a/b.crt".to_string(); o.rpc_tls_key = "/a/b.key".to_string(); }), true),
+            ("listen-all with tls but no secret", Box::new(|o| { o.rpc_listen_all = true; o.rpc_tls_cert = "/a/b.crt".to_string(); o.rpc_tls_key = "/a/b.key".to_string(); }), false),
+            ("listen-all with tls and secret", Box::new(|o| { o.rpc_listen_all = true; o.rpc_secret = "tok".to_string(); o.rpc_tls_cert = "/a/b.crt".to_string(); o.rpc_tls_key = "/a/b.key".to_string(); }), true),
+            ("connections above i32", Box::new(|o| o.connections = i32::MAX as i64 + 1), false),
+            ("split above i32", Box::new(|o| { o.profile = "aria2c".to_string(); o.split = i32::MAX as i64 + 1; }), false),
+            ("retry above i32", Box::new(|o| o.retry = i32::MAX as i64 + 1), false),
+            ("max-redirect above i32", Box::new(|o| o.max_redirect = i32::MAX as i64 + 1), false),
+            ("jobs above i32", Box::new(|o| o.jobs = i32::MAX as i64 + 1), false),
+            ("max-conn-per-server above i32", Box::new(|o| { o.profile = "aria2c".to_string(); o.max_conn_per_server = i32::MAX as i64 + 1; }), false),
         ];
         for (name, mut_, ok) in cases {
             let mut o = default_o();

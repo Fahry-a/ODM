@@ -51,6 +51,8 @@ impl File {
     /// callers write non-overlapping byte ranges (the download engine
     /// guarantees this via chunk boundaries).
     pub fn write_at(&self, b: &[u8], off: i64) -> io::Result<usize> {
+        let off = u64::try_from(off)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "negative write offset"))?;
         match &self.f {
             Some(f) => positioned_write(f, b, off),
             None => Err(io::Error::new(io::ErrorKind::NotConnected, "file closed")),
@@ -59,6 +61,8 @@ impl File {
 
     /// ReadAt is used by checksum verify after the download completes.
     pub fn read_at(&self, p: &mut [u8], off: i64) -> io::Result<usize> {
+        let off = u64::try_from(off)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "negative read offset"))?;
         match &self.f {
             Some(f) => positioned_read(f, p, off),
             None => Err(io::Error::new(io::ErrorKind::NotConnected, "file closed")),
@@ -95,11 +99,11 @@ impl File {
             Some(f) => f,
             None => return Err(io::Error::new(io::ErrorKind::NotConnected, "file closed")),
         };
-        let mut off = f.metadata().map(|m| m.len() as i64).unwrap_or(0);
+        let mut off = f.metadata().map(|m| m.len()).unwrap_or(0);
         let mut written = 0usize;
         while written < b.len() {
             let n = positioned_write(f, &b[written..], off)?;
-            off += n as i64;
+            off += n as u64;
             written += n;
             if n == 0 {
                 return Err(io::Error::new(io::ErrorKind::WriteZero, "append made no progress"));
@@ -110,15 +114,32 @@ impl File {
 }
 
 #[cfg(unix)]
-fn positioned_write(f: &OsFile, b: &[u8], off: i64) -> io::Result<usize> {
-    use std::os::unix::fs::FileExt;
-    f.write_at(b, off as u64)
+fn write_all_at<F: std::os::unix::fs::FileExt>(f: &F, b: &[u8], off: u64) -> io::Result<usize> {
+    let mut pos = off;
+    let mut written = 0;
+    while written < b.len() {
+        let n = f.write_at(&b[written..], pos)?;
+        if n == 0 {
+            return Err(io::Error::new(
+                io::ErrorKind::WriteZero,
+                "positioned write made no progress",
+            ));
+        }
+        written += n;
+        pos += n as u64;
+    }
+    Ok(written)
 }
 
 #[cfg(unix)]
-fn positioned_read(f: &OsFile, p: &mut [u8], off: i64) -> io::Result<usize> {
+fn positioned_write(f: &OsFile, b: &[u8], off: u64) -> io::Result<usize> {
+    write_all_at(f, b, off)
+}
+
+#[cfg(unix)]
+fn positioned_read(f: &OsFile, p: &mut [u8], off: u64) -> io::Result<usize> {
     use std::os::unix::fs::FileExt;
-    f.read_at(p, off as u64)
+    f.read_at(p, off)
 }
 
 #[cfg(test)]
@@ -213,5 +234,47 @@ mod tests {
         let mut f = File::open_for_write(dir.to_str().unwrap(), "tmp.bin", 4).unwrap();
         f.close().unwrap();
         f.close().unwrap();
+    }
+
+    #[test]
+    fn test_write_at_rejects_negative_offset() {
+        let dir = tempdir("negative-offset");
+        let f = File::open_for_write(dir.to_str().unwrap(), "x.bin", 8).unwrap();
+        assert_eq!(
+            f.write_at(b"x", -1).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+        assert_eq!(
+            f.read_at(&mut [0u8; 1], -1).unwrap_err().kind(),
+            io::ErrorKind::InvalidInput
+        );
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn test_write_all_at_retries_short_writes() {
+        use std::os::unix::fs::FileExt;
+
+        #[derive(Default)]
+        struct ShortWriter {
+            writes: std::sync::Mutex<Vec<(u64, usize)>>,
+        }
+        impl FileExt for ShortWriter {
+            fn write_at(&self, buf: &[u8], offset: u64) -> io::Result<usize> {
+                self.writes.lock().unwrap().push((offset, buf.len()));
+                Ok(buf.len().min(3))
+            }
+            fn read_at(&self, _buf: &mut [u8], _offset: u64) -> io::Result<usize> {
+                Ok(0)
+            }
+        }
+
+        let w = ShortWriter::default();
+        let payload = vec![b'a'; 11];
+        assert_eq!(super::write_all_at(&w, &payload, 5).unwrap(), 11);
+        assert_eq!(
+            *w.writes.lock().unwrap(),
+            vec![(5, 11), (8, 8), (11, 5), (14, 2)]
+        );
     }
 }

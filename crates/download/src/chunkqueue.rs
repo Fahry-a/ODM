@@ -42,12 +42,12 @@ fn chunk_bytes(c: Chunk, total_size: i64) -> i64 {
             0
         }
     } else {
-        c.end - c.start + 1
+        c.end.saturating_sub(c.start).saturating_add(1)
     }
 }
 
 fn span(off: i64, chunk_size: i64, total_size: i64) -> Chunk {
-    let mut end = off + chunk_size - 1;
+    let mut end = off.saturating_add(chunk_size.saturating_sub(1));
     if end >= total_size {
         end = total_size - 1;
     }
@@ -84,12 +84,15 @@ impl ChunkQueue {
         let mut idx = 0i64;
         let mut start = 0i64;
         while start < total_size {
-            let mut end = start + chunk_size - 1;
+            let mut end = start.saturating_add(chunk_size.saturating_sub(1));
             if end >= total_size {
                 end = total_size - 1;
             }
             chunks.push_back(Chunk { index: idx, start, end });
-            start = end + 1;
+            match end.checked_add(1) {
+                Some(next) => start = next,
+                None => break,
+            }
             idx += 1;
         }
         *q.mu.lock().unwrap() = ChunkQueueInner { chunks, ..Default::default() };
@@ -175,16 +178,19 @@ impl StaticQueue {
         if total_size <= 0 {
             return q;
         }
-        let seg = (total_size + n - 1) / n;
+        let seg = total_size / n + i64::from(total_size % n != 0);
         let mut chunks = Vec::new();
         let mut start = 0i64;
         while start < total_size {
-            let mut end = start + seg - 1;
+            let mut end = start.saturating_add(seg.saturating_sub(1));
             if end >= total_size {
                 end = total_size - 1;
             }
             chunks.push(Chunk { index: chunks.len() as i64, start, end });
-            start = end + 1;
+            match end.checked_add(1) {
+                Some(next) => start = next,
+                None => break,
+            }
         }
         *q.mu.lock().unwrap() = StaticQueueInner { chunks, ..Default::default() };
         q
@@ -236,7 +242,7 @@ impl WorkQueue for StaticQueue {
         for c in inner.chunks.iter() {
             if done.contains(&c.start) {
                 hits.push(c.start);
-                already += c.end - c.start + 1;
+                already += c.end.saturating_sub(c.start).saturating_add(1);
             }
         }
         for s in hits {
@@ -254,5 +260,58 @@ impl WorkQueue for StaticQueue {
     }
     fn is_static(&self) -> bool {
         true
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn chunk_queue_covers_file_once() {
+        let q = ChunkQueue::new(10, 4);
+        let mut end = -1i64;
+        for i in 0..3 {
+            let c = q.next().unwrap();
+            assert_eq!(c.index, i);
+            assert_eq!(c.start, end + 1);
+            assert!(c.end >= c.start);
+            end = c.end;
+        }
+        assert_eq!(end, 9);
+        assert!(q.next().is_none());
+    }
+
+    #[test]
+    fn requeue_respects_attempt_budget() {
+        let q = ChunkQueue::new(4, 4);
+        let c = q.next().unwrap();
+        assert!(q.requeue(c, 2));
+        let c = q.next().unwrap();
+        assert!(q.requeue(c, 2));
+        let c = q.next().unwrap();
+        assert!(!q.requeue(c, 2));
+        assert!(q.next().is_none());
+    }
+
+    #[test]
+    fn huge_sizes_do_not_overflow_chunk_math() {
+        // Debug builds panic on overflow; release builds wrap into overlapping
+        // ranges. Either is a bug — only the first chunk can touch the end.
+        let q = ChunkQueue::new(i64::MAX, i64::MAX);
+        let c = q.next().unwrap();
+        assert_eq!(c.start, 0);
+        assert_eq!(c.end, i64::MAX - 1);
+        assert!(q.next().is_none());
+
+        let q = StaticQueue::new(i64::MAX, 3);
+        let mut end = -1i64;
+        for _ in 0..3 {
+            let c = q.next().unwrap();
+            assert_eq!(c.start, end + 1);
+            assert!(c.end >= c.start);
+            end = c.end;
+        }
+        assert_eq!(end, i64::MAX - 1);
     }
 }

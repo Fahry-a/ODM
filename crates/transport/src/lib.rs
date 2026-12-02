@@ -20,7 +20,6 @@
 use std::error::Error;
 use std::fmt;
 use std::path::Path;
-use std::sync::atomic::{AtomicUsize, Ordering};
 use std::time::Duration;
 
 use reqwest::redirect::Policy as RedirectPolicy;
@@ -90,11 +89,11 @@ pub fn new_client(mut cfg: ClientConfig) -> Result<Client, String> {
     }
 
     // Redirect policy: follow up to max_redirect hops; error past that with
-    // a clear message, mirroring Go's CheckRedirect.
-    let followed = AtomicUsize::new(0);
+    // a clear message, mirroring Go's CheckRedirect. The budget is per
+    // redirect chain (Attempt::previous), never shared across requests.
     let max_redirect = cfg.max_redirect;
     let policy = RedirectPolicy::custom(move |attempt| {
-        if followed.fetch_add(1, Ordering::Relaxed) >= max_redirect as usize {
+        if attempt.previous().len() >= max_redirect as usize {
             attempt.error(format!("max redirects ({max_redirect}) exceeded"))
         } else {
             attempt.follow()

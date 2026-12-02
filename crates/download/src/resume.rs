@@ -241,3 +241,19 @@ impl Task {
         }
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::hex_of;
+    use crate::csha256::FastSha256;
+
+    #[test]
+    fn chunk_hash_is_lowercase_hex() {
+        let mut h = FastSha256::new();
+        h.update(b"abc");
+        assert_eq!(
+            hex_of(h),
+            "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
+        );
+    }
+}
