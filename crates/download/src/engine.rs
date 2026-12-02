@@ -53,11 +53,11 @@ pub fn aria_split(total_size: i64, split: i64, min_split: i64) -> (i64, i64) {
     }
     let min_split = if min_split < 1 { 1 } else { min_split };
     let mut n = split;
-    let max_n = total_size / (2 * min_split);
+    let max_n = total_size / min_split.saturating_mul(2);
     if max_n < n && max_n >= 1 {
         n = max_n;
     }
-    (n, (total_size + n - 1) / n)
+    (n, total_size / n + i64::from(total_size % n != 0))
 }
 
 pub fn new_static_queue(total_size: i64, n: i64) -> StaticQueue {
@@ -66,4 +66,24 @@ pub fn new_static_queue(total_size: i64, n: i64) -> StaticQueue {
 
 pub fn new_chunk_queue(total_size: i64, chunk_size: i64) -> crate::chunkqueue::ChunkQueue {
     crate::chunkqueue::ChunkQueue::new(total_size, chunk_size)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::aria_split;
+
+    #[test]
+    fn aria_split_caps_split_by_min_split_size() {
+        assert_eq!(aria_split(100, 10, 40), (1, 100));
+        assert_eq!(aria_split(100, 10, 5), (10, 10));
+        assert_eq!(aria_split(0, 10, 5), (1, 0));
+    }
+
+    #[test]
+    fn aria_split_does_not_overflow() {
+        assert_eq!(aria_split(100, 10, i64::MAX), (10, 10));
+        let (n, seg) = aria_split(i64::MAX, 3, 1);
+        assert_eq!(n, 3);
+        assert_eq!(seg, i64::MAX / 3 + 1);
+    }
 }
