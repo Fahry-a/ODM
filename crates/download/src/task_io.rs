@@ -268,7 +268,10 @@ impl Task {
                                         };
                                         match item {
                                             Some(Ok(b)) => b,
-                                            Some(Err(_)) | None => return None,
+                                            Some(Err(e)) => {
+                                                return Some((Err(e), (stream, pending, skipped, produced)))
+                                            }
+                                            None => return None,
                                         }
                                     }
                                 };
@@ -280,7 +283,10 @@ impl Task {
                                     }
                                     continue;
                                 }
-                                let take = b.len().min((want - produced) as usize);
+                                // Narrowing i64→usize truncates 4 GiB spans
+                                // to 0 on 32-bit; treat overflow as "use all".
+                                let take = usize::try_from(want - produced)
+                                    .map_or(b.len(), |r| b.len().min(r));
                                 produced += take as i64;
                                 if take < b.len() {
                                     pending = Some(b.slice(take..));
@@ -314,8 +320,8 @@ impl Task {
             } else {
                 "server ignored range request"
             };
-            let _ = resp.bytes().await;
             timer.abort();
+            drop(resp); // close the connection instead of draining a stalled body
             return Some(StatusError {
                 err: format!("{op} at offset {abs_start} (status {status})"),
                 status,
@@ -325,7 +331,8 @@ impl Task {
         }
         let cr = resp.headers().get("Content-Range").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
         if !content_range_matches(&cr, abs_start, abs_end, total_size) {
-            let _ = resp.bytes().await;
+            timer.abort();
+            drop(resp);
             return Some(StatusError {
                 err: format!("server sent wrong range for offset {abs_start} (Content-Range {cr:?})"),
                 status: 417,
@@ -595,6 +602,86 @@ mod tests {
         let mut want = FastSha256::new();
         want.update(b"456789");
         assert_eq!(hex_encode(h), hex_encode(want));
+    }
+
+    #[tokio::test]
+    async fn whole_body_fallback_keeps_transport_errors_retryable() {
+        let ln = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", ln.local_addr().unwrap());
+        std::thread::spawn(move || {
+            if let Ok(mut s) = ln.incoming().next().unwrap() {
+                let mut req = [0u8; 4096];
+                let _ = std::io::Read::read(&mut s, &mut req);
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 16\r\n\r\n");
+                let _ = s.write_all(b"01234567");
+                // Connection closes with 8 of 16 promised bytes still missing.
+            }
+        });
+        let client = Arc::new(new_client(ClientConfig::default()).unwrap());
+        let task = Task::new(
+            "odm-trunc".into(),
+            &url,
+            TaskOptions::default(),
+            client.clone(),
+            Arc::new(ratelimit::new("off").unwrap()),
+            None,
+        );
+        task.set_probe(Some(ProbeResult {
+            final_url: url.clone(),
+            total_size: 16,
+            supports_range: true,
+            ..Default::default()
+        }));
+        let eng = Engine::new(Arc::new(crate::chunkqueue::ChunkQueue::new(16, 4)), client, 0);
+        let mut h = FastSha256::new();
+        let mut n = 0i64;
+        let err = task
+            .fetch_and_write(&Ctx::new(), &eng, Chunk { index: 1, start: 4, end: 9 }, &mut h, &mut n)
+            .await
+            .expect("truncated body must be an error");
+        assert!(!err.permanent, "transport failure must stay retryable: {err:?}");
+    }
+
+    #[tokio::test]
+    async fn rejected_content_range_does_not_wait_for_the_body() {
+        let ln = TcpListener::bind("127.0.0.1:0").unwrap();
+        let url = format!("http://{}/", ln.local_addr().unwrap());
+        std::thread::spawn(move || {
+            if let Ok(mut s) = ln.incoming().next().unwrap() {
+                let mut req = [0u8; 4096];
+                let _ = std::io::Read::read(&mut s, &mut req);
+                let _ = s.write_all(
+                    b"HTTP/1.1 206 Partial Content\r\nContent-Range: bytes 99-104/16\r\nContent-Length: 16\r\n\r\n",
+                );
+                let _ = s.write_all(b"x");
+                std::thread::sleep(Duration::from_secs(3));
+            }
+        });
+        let client = Arc::new(new_client(ClientConfig::default()).unwrap());
+        let task = Task::new(
+            "odm-badcr".into(),
+            &url,
+            TaskOptions::default(),
+            client.clone(),
+            Arc::new(ratelimit::new("off").unwrap()),
+            None,
+        );
+        task.set_probe(Some(ProbeResult {
+            final_url: url.clone(),
+            total_size: 16,
+            supports_range: true,
+            ..Default::default()
+        }));
+        let eng = Engine::new(Arc::new(crate::chunkqueue::ChunkQueue::new(16, 4)), client, 0);
+        let mut h = FastSha256::new();
+        let mut n = 0i64;
+        let got = tokio::time::timeout(
+            Duration::from_secs(1),
+            task.fetch_and_write(&Ctx::new(), &eng, Chunk { index: 1, start: 4, end: 9 }, &mut h, &mut n),
+        )
+        .await;
+        assert!(got.is_ok(), "rejected Content-Range must not drain a stalled body");
+        assert!(got.unwrap().unwrap().permanent);
     }
 
     #[tokio::test]

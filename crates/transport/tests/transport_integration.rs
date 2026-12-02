@@ -284,6 +284,29 @@ async fn test_redirect_limit() {
     assert!(c.probe(&url).await.is_err());
 }
 
+/// Redirects once to a final 200 with a body.
+fn serve_one_redirect() -> String {
+    let ln = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", ln.local_addr().unwrap());
+    std::thread::spawn(move || {
+        for stream in ln.incoming() {
+            let Ok(mut s) = stream else { break };
+            let head = read_headers(&mut s);
+            let path = String::from_utf8_lossy(&head)
+                .split_whitespace()
+                .nth(1)
+                .unwrap_or("/")
+                .to_string();
+            if path == "/final" {
+                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok");
+            } else {
+                let _ = s.write_all(b"HTTP/1.1 302 Found\r\nLocation: /final\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
+            }
+        }
+    });
+    url
+}
+
 /// Redirects twice to a final 200 with a body.
 fn serve_two_redirects() -> String {
     let ln = TcpListener::bind("127.0.0.1:0").unwrap();
@@ -314,6 +337,21 @@ fn serve_two_redirects() -> String {
         }
     });
     url
+}
+
+#[tokio::test]
+async fn test_redirect_limit_allows_configured_hops() {
+    let c = new_client(ClientConfig { max_redirect: 1, ..Default::default() }).unwrap();
+    let one = serve_one_redirect();
+    let resp = c.new_get_request(&one).send().await.unwrap();
+    assert_eq!(resp.status().as_u16(), 200, "max_redirect=1 must allow one hop");
+    assert_eq!(&resp.bytes().await.unwrap()[..], b"ok");
+
+    let two = serve_two_redirects();
+    assert!(
+        c.new_get_request(&two).send().await.is_err(),
+        "second hop must be rejected with max_redirect=1"
+    );
 }
 
 #[tokio::test]

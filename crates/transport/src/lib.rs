@@ -93,7 +93,7 @@ pub fn new_client(mut cfg: ClientConfig) -> Result<Client, String> {
     // redirect chain (Attempt::previous), never shared across requests.
     let max_redirect = cfg.max_redirect;
     let policy = RedirectPolicy::custom(move |attempt| {
-        if attempt.previous().len() >= max_redirect as usize {
+        if attempt.previous().len() > max_redirect as usize {
             attempt.error(format!("max redirects ({max_redirect}) exceeded"))
         } else {
             attempt.follow()
