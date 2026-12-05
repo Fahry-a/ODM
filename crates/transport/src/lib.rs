@@ -28,9 +28,9 @@ use reqwest::{Client as HttpClient, Proxy, Response, Url, Version};
 /// `ProbeResult` is what the probe decides about a URL.
 #[derive(Debug, Clone, Default)]
 pub struct ProbeResult {
-    pub final_url: String, // URL after following redirects (up to max_redirect)
+    pub final_url: String,    // URL after following redirects (up to max_redirect)
     pub supports_range: bool, // server accepts ranged GET (206)
-    pub total_size: i64, // file size in bytes; -1 if unknown (sizeless stream)
+    pub total_size: i64,      // file size in bytes; -1 if unknown (sizeless stream)
     pub accept_ranges: bool,  // server advertised "Accept-Ranges: bytes"
     pub etag: String,         // optional, for resume validation
     pub filename: String,     // derived from URL/Content-Disposition (caller may refine)
@@ -122,8 +122,7 @@ pub fn new_client(mut cfg: ClientConfig) -> Result<Client, String> {
         let px = Url::parse(&cfg.proxy).map_err(|e| format!("proxy: {e}"))?;
         match px.scheme() {
             "http" | "https" => {
-                builder = builder
-                    .proxy(Proxy::all(&cfg.proxy).map_err(|e| format!("proxy: {e}"))?);
+                builder = builder.proxy(Proxy::all(&cfg.proxy).map_err(|e| format!("proxy: {e}"))?);
             }
             "socks5" | "socks5h" => {
                 if px.host_str().unwrap_or("").is_empty() {
@@ -143,8 +142,7 @@ pub fn new_client(mut cfg: ClientConfig) -> Result<Client, String> {
                         ));
                     }
                 }
-                builder = builder
-                    .proxy(Proxy::all(&cfg.proxy).map_err(|e| format!("proxy: {e}"))?);
+                builder = builder.proxy(Proxy::all(&cfg.proxy).map_err(|e| format!("proxy: {e}"))?);
             }
             _ => {
                 return Err(format!(
@@ -168,7 +166,11 @@ pub fn new_client(mut cfg: ClientConfig) -> Result<Client, String> {
     }
 
     let http = builder.build().map_err(|e| format!("new client: {e}"))?;
-    let mut c = Client { client: http, cfg, base_hdr: Vec::new() };
+    let mut c = Client {
+        client: http,
+        cfg,
+        base_hdr: Vec::new(),
+    };
     c.init_base_headers()?;
     Ok(c)
 }
@@ -179,15 +181,19 @@ impl Client {
     /// per-request additions (Range, etc.) layer on top.
     fn init_base_headers(&mut self) -> Result<(), String> {
         if !self.cfg.user_agent.is_empty() {
-            self.base_hdr.push(("User-Agent".into(), self.cfg.user_agent.clone()));
+            self.base_hdr
+                .push(("User-Agent".into(), self.cfg.user_agent.clone()));
         }
         if !self.cfg.referer.is_empty() {
-            self.base_hdr.push(("Referer".into(), self.cfg.referer.clone()));
+            self.base_hdr
+                .push(("Referer".into(), self.cfg.referer.clone()));
         }
         for h in &self.cfg.headers {
-            let (k, v) =
-                h.split_once(':').ok_or_else(|| format!("invalid --header (want 'Key: value'): {h:?}"))?;
-            self.base_hdr.push((k.trim().to_string(), v.trim().to_string()));
+            let (k, v) = h
+                .split_once(':')
+                .ok_or_else(|| format!("invalid --header (want 'Key: value'): {h:?}"))?;
+            self.base_hdr
+                .push((k.trim().to_string(), v.trim().to_string()));
         }
         Ok(())
     }
@@ -221,19 +227,35 @@ impl Client {
     /// `new_client` builds an HTTP client honouring max_redirect,
     /// check_certificate and proxy.
     pub async fn probe(&self, raw_url: &str) -> Result<ProbeResult, String> {
-        let mut pr =
-            ProbeResult { final_url: raw_url.to_string(), total_size: -1, ..Default::default() };
+        let mut pr = ProbeResult {
+            final_url: raw_url.to_string(),
+            total_size: -1,
+            ..Default::default()
+        };
 
         // Step 1: HEAD. Many servers block it or misreport — fall through on
         // any non-2xx (or transport error) to step 2.
         if let Ok(r) = self.do_head(raw_url).await {
             pr.final_url = r.url().to_string();
             pr.status_code = r.status().as_u16();
-            pr.etag = r.headers().get("ETag").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
-            pr.filename =
-                content_disposition_filename(r.headers().get("Content-Disposition").and_then(|v| v.to_str().ok()).unwrap_or(""));
+            pr.etag = r
+                .headers()
+                .get("ETag")
+                .and_then(|v| v.to_str().ok())
+                .unwrap_or("")
+                .to_string();
+            pr.filename = content_disposition_filename(
+                r.headers()
+                    .get("Content-Disposition")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or(""),
+            );
             if pr.status_code >= 200 && pr.status_code < 300 {
-                if let Some(cl) = r.headers().get("Content-Length").and_then(|v| v.to_str().ok()) {
+                if let Some(cl) = r
+                    .headers()
+                    .get("Content-Length")
+                    .and_then(|v| v.to_str().ok())
+                {
                     if let Ok(v) = cl.parse::<i64>() {
                         pr.total_size = v;
                     }
@@ -244,7 +266,11 @@ impl Client {
                     .and_then(|v| v.to_str().ok())
                     .map(|v| v.eq_ignore_ascii_case("bytes"))
                     .unwrap_or(false);
-                if let Some(cr) = r.headers().get("Content-Range").and_then(|v| v.to_str().ok()) {
+                if let Some(cr) = r
+                    .headers()
+                    .get("Content-Range")
+                    .and_then(|v| v.to_str().ok())
+                {
                     let v = parse_range_total(cr);
                     if v >= 0 {
                         pr.total_size = v;
@@ -279,17 +305,30 @@ impl Client {
         };
         pr.final_url = r.url().to_string();
         pr.status_code = r.status().as_u16();
-        pr.etag = r.headers().get("ETag").and_then(|v| v.to_str().ok()).unwrap_or("").to_string();
+        pr.etag = r
+            .headers()
+            .get("ETag")
+            .and_then(|v| v.to_str().ok())
+            .unwrap_or("")
+            .to_string();
         if pr.filename.is_empty() {
-            pr.filename =
-                content_disposition_filename(r.headers().get("Content-Disposition").and_then(|v| v.to_str().ok()).unwrap_or(""));
+            pr.filename = content_disposition_filename(
+                r.headers()
+                    .get("Content-Disposition")
+                    .and_then(|v| v.to_str().ok())
+                    .unwrap_or(""),
+            );
         }
 
         match r.status().as_u16() {
             206 => {
                 pr.supports_range = true;
                 pr.accept_ranges = true;
-                if let Some(cr) = r.headers().get("Content-Range").and_then(|v| v.to_str().ok()) {
+                if let Some(cr) = r
+                    .headers()
+                    .get("Content-Range")
+                    .and_then(|v| v.to_str().ok())
+                {
                     let v = parse_range_total(cr);
                     if v >= 0 {
                         pr.total_size = v;
@@ -300,7 +339,11 @@ impl Client {
                 // No range support: single-stream. Still capture size if
                 // present.
                 pr.single_stream = true;
-                if let Some(cl) = r.headers().get("Content-Length").and_then(|v| v.to_str().ok()) {
+                if let Some(cl) = r
+                    .headers()
+                    .get("Content-Length")
+                    .and_then(|v| v.to_str().ok())
+                {
                     if let Ok(v) = cl.parse::<i64>() {
                         pr.total_size = v;
                     }
@@ -329,7 +372,11 @@ impl Client {
     ) -> Result<Response, GetRangeError> {
         let mut rb = self.client.get(raw_url).header(
             "Range",
-            if end < 0 { format!("bytes={start}-") } else { format!("bytes={start}-{end}") },
+            if end < 0 {
+                format!("bytes={start}-")
+            } else {
+                format!("bytes={start}-{end}")
+            },
         );
         for (k, v) in self.base_hdr.iter() {
             rb = rb.header(k.as_str(), v.as_str());
@@ -370,7 +417,9 @@ impl Client {
                         escaped.push_str(&format!("%{b:02X}"));
                     }
                 }
-                Err(format!("Get \"{escaped}\": unsupported protocol scheme \"{scheme}\""))
+                Err(format!(
+                    "Get \"{escaped}\": unsupported protocol scheme \"{scheme}\""
+                ))
             }
         }
     }
@@ -381,7 +430,9 @@ impl Client {
     fn go_send_error(raw_url: &str, e: reqwest::Error) -> String {
         let msg = e.to_string();
         if msg.starts_with("error sending request") {
-            let refused = root_io_error(&e).map_or(false, |io| io.kind() == std::io::ErrorKind::ConnectionRefused);
+            let refused = root_io_error(&e).map_or(false, |io| {
+                io.kind() == std::io::ErrorKind::ConnectionRefused
+            });
             if refused {
                 if let Some(text) = go_connection_refused(raw_url) {
                     return text;
@@ -433,14 +484,21 @@ impl Client {
         for (k, v) in self.base_hdr.iter() {
             rb = rb.header(k.as_str(), v.as_str());
         }
-        let r = rb.send().await.map_err(|e| Self::go_send_error(raw_url, e))?;
+        let r = rb
+            .send()
+            .await
+            .map_err(|e| Self::go_send_error(raw_url, e))?;
         let mut pr = ProbeResult {
             final_url: r.url().to_string(),
             status_code: r.status().as_u16(),
             ..Default::default()
         };
         if pr.status_code >= 200 && pr.status_code < 300 {
-            if let Some(cl) = r.headers().get("Content-Length").and_then(|v| v.to_str().ok()) {
+            if let Some(cl) = r
+                .headers()
+                .get("Content-Length")
+                .and_then(|v| v.to_str().ok())
+            {
                 if let Ok(v) = cl.parse::<i64>() {
                     pr.total_size = v;
                 }
@@ -479,7 +537,9 @@ async fn skip_body(mut r: Response) {
 /// "Content-Range: bytes 0-0/12345".
 fn parse_range_total(cr: &str) -> i64 {
     // form: bytes 0-0/12345  (or  */12345)
-    let Some((_, after)) = cr.split_once('/') else { return -1 };
+    let Some((_, after)) = cr.split_once('/') else {
+        return -1;
+    };
     let after = after.trim();
     if after == "*" {
         return -1;
@@ -496,7 +556,9 @@ fn content_disposition_filename(v: &str) -> String {
     }
     for param in v.split(';').skip(1) {
         let param = param.trim();
-        let Some((key, value)) = param.split_once('=') else { continue };
+        let Some((key, value)) = param.split_once('=') else {
+            continue;
+        };
         let key = key.trim().to_ascii_lowercase();
         if key != "filename" && key != "filename*" {
             continue;
@@ -572,7 +634,11 @@ pub fn is_permanent(status: u16) -> bool {
 /// `with_status` attaches an HTTP status to err — permanent per is_permanent,
 /// otherwise a plain retryable StatusError so the status stays inspectable.
 pub fn with_status(err: String, status: u16) -> StatusError {
-    StatusError { err, status, permanent: is_permanent(status) }
+    StatusError {
+        err,
+        status,
+        permanent: is_permanent(status),
+    }
 }
 
 /// `permanent_wrap` marks err permanent when status is a non-retryable 4xx;
@@ -635,11 +701,17 @@ mod tests {
     fn go_connection_refused_error_text() {
         assert_eq!(
             go_connection_refused("http://127.0.0.1:1/a"),
-            Some("Get \"http://127.0.0.1:1/a\": dial tcp 127.0.0.1:1: connect: connection refused".to_string())
+            Some(
+                "Get \"http://127.0.0.1:1/a\": dial tcp 127.0.0.1:1: connect: connection refused"
+                    .to_string()
+            )
         );
         assert_eq!(
             go_connection_refused("https://127.0.0.1/x"),
-            Some("Get \"https://127.0.0.1/x\": dial tcp 127.0.0.1:443: connect: connection refused".to_string())
+            Some(
+                "Get \"https://127.0.0.1/x\": dial tcp 127.0.0.1:443: connect: connection refused"
+                    .to_string()
+            )
         );
     }
 }

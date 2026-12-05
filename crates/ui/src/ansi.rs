@@ -50,14 +50,22 @@ fn scan_ansi(s: &str) -> Vec<AnsiSeg> {
                 j += 1;
             }
             if j < b.len() && (0x40..=0x7e).contains(&b[j]) {
-                segs.push(AnsiSeg { text: s[i..=j].to_string(), visible: false, width: 0 });
+                segs.push(AnsiSeg {
+                    text: s[i..=j].to_string(),
+                    visible: false,
+                    width: 0,
+                });
                 i = j + 1;
                 continue;
             }
         }
         let ch = s[i..].chars().next().unwrap();
         let size = ch.len_utf8();
-        segs.push(AnsiSeg { text: s[i..i + size].to_string(), visible: true, width: rune_width(ch) });
+        segs.push(AnsiSeg {
+            text: s[i..i + size].to_string(),
+            visible: true,
+            width: rune_width(ch),
+        });
         i += size;
     }
     segs
@@ -65,7 +73,11 @@ fn scan_ansi(s: &str) -> Vec<AnsiSeg> {
 
 /// `displayWidth` — terminal cells occupied by `s`; ANSI sequences are free.
 pub fn display_width(s: &str) -> usize {
-    scan_ansi(s).iter().filter(|seg| seg.visible).map(|seg| seg.width).sum()
+    scan_ansi(s)
+        .iter()
+        .filter(|seg| seg.visible)
+        .map(|seg| seg.width)
+        .sum()
 }
 
 /// `truncateVisibleWidth` — cut `s` to the first `width` visible cells,

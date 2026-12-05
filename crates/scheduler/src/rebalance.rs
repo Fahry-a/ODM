@@ -59,7 +59,11 @@ mod tests {
             Arc::new(ratelimit::Limiter::default()),
             None,
         );
-        RebalanceInput { id: id.to_string(), range_capable, task: t }
+        RebalanceInput {
+            id: id.to_string(),
+            range_capable,
+            task: t,
+        }
     }
 
     #[test]
@@ -82,7 +86,11 @@ mod tests {
 
     #[test]
     fn evenly_distributes_range_budget() {
-        let inputs = vec![input("odm-1", true), input("odm-2", true), input("odm-3", true)];
+        let inputs = vec![
+            input("odm-1", true),
+            input("odm-2", true),
+            input("odm-3", true),
+        ];
         let got = rebalance_targets(&inputs, 10);
         assert_eq!(got, vec![4, 3, 3]);
     }

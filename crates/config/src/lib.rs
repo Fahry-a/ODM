@@ -49,9 +49,9 @@ pub struct Options {
     pub input_file: String, // --input-file/-i (path to a URL list)
 
     // Balancer inputs.
-    pub connections: i64,  // -c
+    pub connections: i64,    // -c
     pub max_connection: i64, // --max-connections (ceiling; >32 warned)
-    pub jobs: i64,         // -j/--jobs: max parallel files (0 = unset ⇒ all URLs)
+    pub jobs: i64,           // -j/--jobs: max parallel files (0 = unset ⇒ all URLs)
 
     // Retry / network.
     pub max_redirect: i64,
@@ -60,7 +60,7 @@ pub struct Options {
     pub timeout: i64,    // seconds
 
     // HTTP identity / headers.
-    pub user_agent: String,  // --user-agent
+    pub user_agent: String,   // --user-agent
     pub headers: Vec<String>, // --header/-H (repeatable: "Key: value")
     pub load_cookie: String,  // --load-cookies <file> (Netscape cookie file)
     pub referer: String,      // --referer
@@ -68,13 +68,13 @@ pub struct Options {
 
     // TLS / integrity.
     pub check_certificate: bool,
-    pub checksum: String,    // "algo:hash"
-    pub checksum_url: String, // sidecar URL carrying the digest
-    pub mirrors: Vec<String>, // --mirror (repeatable)
-    pub session_log: String,  // --session-log
-    pub limit_rate: String,   // --limit-rate "5M"
+    pub checksum: String,        // "algo:hash"
+    pub checksum_url: String,    // sidecar URL carrying the digest
+    pub mirrors: Vec<String>,    // --mirror (repeatable)
+    pub session_log: String,     // --session-log
+    pub limit_rate: String,      // --limit-rate "5M"
     pub task_limit_rate: String, // --limit-rate-per-task
-    pub chunk_size: String,   // --chunk-size
+    pub chunk_size: String,      // --chunk-size
 
     // Engine profile.
     pub profile: String,
@@ -225,7 +225,9 @@ pub fn parse_file_opt(path: &str) -> Result<Option<HashMap<String, String>>, Str
     match std::fs::File::open(path) {
         Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(None),
         Err(e) => Err(format!("open {path}: {}", io_error_text(&e))),
-        Ok(f) => parse(f).map(Some).map_err(|e| format!("parse {path:?}: {e}")),
+        Ok(f) => parse(f)
+            .map(Some)
+            .map_err(|e| format!("parse {path:?}: {e}")),
     }
 }
 
@@ -240,9 +242,13 @@ pub fn parse<R: Read>(r: R) -> Result<HashMap<String, String>, String> {
         if line.is_empty() || line.starts_with('#') {
             continue;
         }
-        let (key, val) =
-            line.split_once('=').ok_or_else(|| format!("config {line_no}: invalid line (no '='): {raw:?}"))?;
-        out.insert(key.trim().to_string(), strip_inline_comment(val).trim().to_string());
+        let (key, val) = line
+            .split_once('=')
+            .ok_or_else(|| format!("config {line_no}: invalid line (no '='): {raw:?}"))?;
+        out.insert(
+            key.trim().to_string(),
+            strip_inline_comment(val).trim().to_string(),
+        );
     }
     Ok(out)
 }
@@ -345,22 +351,31 @@ impl Options {
         }
         match self.log_level.as_str() {
             "debug" | "info" | "warn" | "error" => {}
-            _ => errs.push(format!("invalid --log-level {} (want debug|info|warn|error)", go_quote(&self.log_level))),
+            _ => errs.push(format!(
+                "invalid --log-level {} (want debug|info|warn|error)",
+                go_quote(&self.log_level)
+            )),
         }
         if !self.checksum.is_empty() {
             match self.checksum.split_once(':') {
-                Some((algo, hash)) if !hash.is_empty() => {
-                    match algo.to_lowercase().as_str() {
-                        "md5" | "sha1" | "sha256" => {}
-                        _ => errs.push(format!("--checksum unsupported algorithm {} (md5/sha1/sha256)", go_quote(algo))),
-                    }
-                }
-                _ => errs.push(format!("--checksum format is algo:hash (e.g. sha256:<hex>)")),
+                Some((algo, hash)) if !hash.is_empty() => match algo.to_lowercase().as_str() {
+                    "md5" | "sha1" | "sha256" => {}
+                    _ => errs.push(format!(
+                        "--checksum unsupported algorithm {} (md5/sha1/sha256)",
+                        go_quote(algo)
+                    )),
+                },
+                _ => errs.push(format!(
+                    "--checksum format is algo:hash (e.g. sha256:<hex>)"
+                )),
             }
         }
         match self.profile.as_str() {
             "odm" | "aria2c" | "both" | "smart" => {}
-            _ => errs.push(format!("invalid --profile {} (want odm|aria2c|both|smart)", go_quote(&self.profile))),
+            _ => errs.push(format!(
+                "invalid --profile {} (want odm|aria2c|both|smart)",
+                go_quote(&self.profile)
+            )),
         }
         if self.profile != "odm" && self.profile != "smart" && self.jobs != 0 {
             errs.push(format!(
@@ -369,7 +384,9 @@ impl Options {
             ));
         }
         if self.profile == "both" && self.chunk_size != "4M" {
-            errs.push("--chunk-size is not supported with --profile both (fixed 50/50 split)".into());
+            errs.push(
+                "--chunk-size is not supported with --profile both (fixed 50/50 split)".into(),
+            );
         }
         if self.split < 0 || self.max_conn_per_server < 1 {
             errs.push("--split and --max-connection-per-server must be ≥ 1".into());
@@ -441,9 +458,26 @@ fn set_bool(s: &str, dst: &mut bool, key: &str) -> Result<(), String> {
 /// `flag=value` so clap doesn't read it as another flag.
 pub fn normalize_args(args: &[String]) -> Vec<String> {
     const NUMERIC: &[&str] = &[
-        "-c", "--connections", "-m", "--max-connections", "-j", "--jobs", "-n", "--max-redirect",
-        "-r", "--retry", "-w", "--retry-wait", "-t", "--timeout", "-s", "--chunk-size",
-        "--split", "--min-split-size", "--max-connection-per-server", "--rpc-listen-port",
+        "-c",
+        "--connections",
+        "-m",
+        "--max-connections",
+        "-j",
+        "--jobs",
+        "-n",
+        "--max-redirect",
+        "-r",
+        "--retry",
+        "-w",
+        "--retry-wait",
+        "-t",
+        "--timeout",
+        "-s",
+        "--chunk-size",
+        "--split",
+        "--min-split-size",
+        "--max-connection-per-server",
+        "--rpc-listen-port",
     ];
     let mut out = Vec::with_capacity(args.len());
     let mut i = 0;
@@ -500,11 +534,15 @@ fn check_numeric_ranges(args: &[String]) -> Result<(), String> {
         };
         if let (Some(label), Some(v)) = (display(&flag), value) {
             let parsed = v.parse::<i128>();
-            let in_range = parsed.as_ref().map_or(false, |n| *n >= i64::MIN as i128 && *n <= i64::MAX as i128);
+            let in_range = parsed
+                .as_ref()
+                .map_or(false, |n| *n >= i64::MIN as i128 && *n <= i64::MAX as i128);
             if !in_range {
                 // pflag's strconv.ParseInt wording, kept byte-for-byte.
                 let digits = v.trim().trim_start_matches(['+', '-']);
-                let reason = if parsed.is_ok() || (!digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit())) {
+                let reason = if parsed.is_ok()
+                    || (!digits.is_empty() && digits.chars().all(|c| c.is_ascii_digit()))
+                {
                     "value out of range"
                 } else {
                     "invalid syntax"
@@ -528,21 +566,31 @@ pub fn setup(argv: &[String]) -> Result<Options, String> {
     let mut o = default_ptr();
     let (changed, args_after) = cli_parse(&args, &mut o)?;
     o.changed = changed;
-    let config_flag_changed = args.iter().any(|a| a == "--config" || a.starts_with("--config="));
+    let config_flag_changed = args
+        .iter()
+        .any(|a| a == "--config" || a.starts_with("--config="));
     o.load_layers(config_flag_changed, &args_after)?;
     Ok(o)
 }
 
 /// `load_layers` layers the config priority onto a fresh-defaulted Options:
 /// system → user → --config, then resolve URLs + validate.
-pub fn load_layers_on(o: &mut Options, config_flag_changed: bool, positional: &[String]) -> Result<(), String> {
+pub fn load_layers_on(
+    o: &mut Options,
+    config_flag_changed: bool,
+    positional: &[String],
+) -> Result<(), String> {
     o.load_layers(config_flag_changed, positional)
 }
 
 impl Options {
     /// `load_layers` — called by Setup with the CLI-parsed Options; a
     /// standalone path used by tests can call via `load_layers_on`.
-    fn load_layers(&mut self, config_flag_changed: bool, positional: &[String]) -> Result<(), String> {
+    fn load_layers(
+        &mut self,
+        config_flag_changed: bool,
+        positional: &[String],
+    ) -> Result<(), String> {
         // 1. System config first.
         let sys_path = self.config_file.clone();
         match parse_file_opt(&sys_path) {
@@ -735,10 +783,30 @@ fn cli_parse(args: &[String], o: &mut Options) -> Result<(BTreeSet<String>, Vec<
             }
         };
     }
-    macro_rules! set_int_f { ($id:expr, $field:ident) => { mark_set!($id); set_int!($id, $field); } }
-    macro_rules! set_str_f { ($id:expr, $field:ident) => { mark_set!($id); set_str!($id, $field); } }
-    macro_rules! set_strs_f { ($id:expr, $field:ident) => { mark_set!($id); set_strs!($id, $field); } }
-    macro_rules! set_bool_f { ($id:expr, $field:ident) => { mark_set!($id); set_bool!($id, $field); } }
+    macro_rules! set_int_f {
+        ($id:expr, $field:ident) => {
+            mark_set!($id);
+            set_int!($id, $field);
+        };
+    }
+    macro_rules! set_str_f {
+        ($id:expr, $field:ident) => {
+            mark_set!($id);
+            set_str!($id, $field);
+        };
+    }
+    macro_rules! set_strs_f {
+        ($id:expr, $field:ident) => {
+            mark_set!($id);
+            set_strs!($id, $field);
+        };
+    }
+    macro_rules! set_bool_f {
+        ($id:expr, $field:ident) => {
+            mark_set!($id);
+            set_bool!($id, $field);
+        };
+    }
 
     set_int_f!("connections", connections);
     set_int_f!("max-connections", max_connection);
@@ -796,8 +864,14 @@ fn cli_parse(args: &[String], o: &mut Options) -> Result<(BTreeSet<String>, Vec<
 /// `cookie_header` reads a Netscape-format cookies.txt and returns a
 /// "Cookie: k=v; k2=v2" header line.
 pub fn cookie_header(path: &str) -> Result<String, String> {
-    let f = std::fs::File::open(path)
-        .map_err(|e| format!("load-cookies {}: open {}: {}", go_quote(path), path, io_error_text(&e)))?;
+    let f = std::fs::File::open(path).map_err(|e| {
+        format!(
+            "load-cookies {}: open {}: {}",
+            go_quote(path),
+            path,
+            io_error_text(&e)
+        )
+    })?;
     let mut pairs: Vec<String> = Vec::new();
     for line in BufReader::new(f).lines() {
         let line = line.map_err(|e| format!("load-cookies {path:?}: {e}"))?;
@@ -806,7 +880,10 @@ pub fn cookie_header(path: &str) -> Result<String, String> {
             // real comments start "# "
             continue;
         }
-        let line = line.strip_prefix("#HttpOnly_").map(|s| s.to_string()).unwrap_or(line);
+        let line = line
+            .strip_prefix("#HttpOnly_")
+            .map(|s| s.to_string())
+            .unwrap_or(line);
         let fields: Vec<&str> = line.splitn(7, '\t').collect();
         if fields.len() != 7 {
             continue; // malformed row: skip, don't fail the whole file
@@ -840,7 +917,10 @@ pub fn cookie_header(path: &str) -> Result<String, String> {
 }
 
 fn now_unix() -> i64 {
-    std::time::SystemTime::now().duration_since(std::time::UNIX_EPOCH).map(|d| d.as_secs() as i64).unwrap_or(0)
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs() as i64)
+        .unwrap_or(0)
 }
 
 // --- URL resolution ---
@@ -860,7 +940,13 @@ impl Options {
         // -i input file: one URL per line.
         if !self.input_file.is_empty() {
             let input_file = self.input_file.clone();
-            let f = std::fs::File::open(&input_file).map_err(|e| format!("input file {}: open {input_file}: {}", go_quote(&input_file), io_error_text(&e)))?;
+            let f = std::fs::File::open(&input_file).map_err(|e| {
+                format!(
+                    "input file {}: open {input_file}: {}",
+                    go_quote(&input_file),
+                    io_error_text(&e)
+                )
+            })?;
             for line in BufReader::new(f).lines() {
                 let line = line.map_err(|e| format!("input file {input_file:?}: {e}"))?;
                 let line = line.trim().to_string();
@@ -884,7 +970,13 @@ pub fn is_metalink_name(path: &str) -> bool {
 /// first `<file>` becomes a download target (primary first), and its strongest
 /// `<hash>` becomes the --checksum spec.
 pub fn parse_metalink(path: &str, o: &mut Options) -> Result<Vec<String>, String> {
-    let data = std::fs::read_to_string(path).map_err(|e| format!("metalink {}: open {path}: {}", go_quote(path), io_error_text(&e)))?;
+    let data = std::fs::read_to_string(path).map_err(|e| {
+        format!(
+            "metalink {}: open {path}: {}",
+            go_quote(path),
+            io_error_text(&e)
+        )
+    })?;
     let files = parse_metalink_xml(&data).map_err(|e| format!("metalink {path:?}: {e}"))?;
     let Some(f0) = files.first() else {
         return Err(format!("metalink {path:?}: no <file> entries"));
@@ -954,7 +1046,11 @@ fn parse_metalink_xml(data: &str) -> Result<Vec<MetalinkFile>, String> {
         match reader.read_event_into(&mut buf) {
             Ok(quick_xml::events::Event::Start(e)) => match e.name().as_ref() {
                 "file" => {
-                    cur = Some(MetalinkFile { name: String::new(), hashes: Vec::new(), urls: Vec::new() });
+                    cur = Some(MetalinkFile {
+                        name: String::new(),
+                        hashes: Vec::new(),
+                        urls: Vec::new(),
+                    });
                 }
                 "hash" => {
                     if let Some(ce) = cur.as_mut() {
@@ -1109,25 +1205,36 @@ mod tests {
     fn test_apply_jobs_empty_unsets() {
         let mut o = default_o();
         o.jobs = 5;
-        o.apply(&HashMap::from([("jobs".to_string(), String::new())])).unwrap();
+        o.apply(&HashMap::from([("jobs".to_string(), String::new())]))
+            .unwrap();
         assert_eq!(o.jobs, 0, "empty jobs should unset (all URLs)");
     }
 
     #[test]
     fn test_apply_invalid_int() {
         let mut o = default_o();
-        assert!(o.apply(&HashMap::from([("connections".to_string(), "abc".to_string())])).is_err());
+        assert!(o
+            .apply(&HashMap::from([(
+                "connections".to_string(),
+                "abc".to_string()
+            )]))
+            .is_err());
     }
 
     #[test]
     fn test_apply_invalid_bool() {
         let mut o = default_o();
-        assert!(o.apply(&HashMap::from([("quiet".to_string(), "maybe".to_string())])).is_err());
+        assert!(o
+            .apply(&HashMap::from([("quiet".to_string(), "maybe".to_string())]))
+            .is_err());
     }
 
     #[test]
     fn test_apply_user_overrides_system() {
-        let sys = HashMap::from([("connections".to_string(), "4".to_string()), ("dir".to_string(), "/sys".to_string())]);
+        let sys = HashMap::from([
+            ("connections".to_string(), "4".to_string()),
+            ("dir".to_string(), "/sys".to_string()),
+        ]);
         let user = HashMap::from([("connections".to_string(), "20".to_string())]);
         let mut o = default_o();
         o.apply(&sys).unwrap();
@@ -1149,34 +1256,178 @@ mod tests {
             ("c=0", Box::new(|o| o.connections = 0), false),
             ("retry=-1", Box::new(|o| o.retry = -1), false),
             ("retry-wait=-1", Box::new(|o| o.retry_wait = -1), false),
-            ("jobs>c is allowed", Box::new(|o| { o.connections = 4; o.jobs = 9; }), true),
+            (
+                "jobs>c is allowed",
+                Box::new(|o| {
+                    o.connections = 4;
+                    o.jobs = 9;
+                }),
+                true,
+            ),
             ("bad port", Box::new(|o| o.rpc_port = 0), false),
-            ("bad loglevel", Box::new(|o| o.log_level = "verbose".to_string()), false),
-            ("bad checksum fmt", Box::new(|o| o.checksum = "sha256".to_string()), false),
-            ("bad checksum algo", Box::new(|o| o.checksum = "crc32:deadbeef".to_string()), false),
-            ("good checksum", Box::new(|o| o.checksum = format!("sha256:{}", "a".repeat(64))), true),
-            ("tls both set", Box::new(|o| { o.rpc_tls_cert = "/a/b.crt".to_string(); o.rpc_tls_key = "/a/b.key".to_string(); }), true),
-            ("tls cert only", Box::new(|o| o.rpc_tls_cert = "/a/b.crt".to_string()), false),
-            ("tls key only", Box::new(|o| o.rpc_tls_key = "/a/b.key".to_string()), false),
-            ("profile aria2c", Box::new(|o| o.profile = "aria2c".to_string()), true),
-            ("profile both", Box::new(|o| o.profile = "both".to_string()), true),
-            ("profile smart", Box::new(|o| o.profile = "smart".to_string()), true),
-            ("profile bogus", Box::new(|o| o.profile = "banana".to_string()), false),
-            ("jobs + aria2c", Box::new(|o| { o.profile = "aria2c".to_string(); o.jobs = 4; }), false),
-            ("jobs + smart", Box::new(|o| { o.profile = "smart".to_string(); o.jobs = 4; }), true),
-            ("jobs + smart > c", Box::new(|o| { o.profile = "smart".to_string(); o.jobs = 9; o.connections = 4; }), true),
-            ("split + aria2c ok", Box::new(|o| { o.profile = "aria2c".to_string(); o.split = 4; }), true),
-            ("max-conn-per-server 0", Box::new(|o| { o.profile = "aria2c".to_string(); o.max_conn_per_server = 0; }), false),
+            (
+                "bad loglevel",
+                Box::new(|o| o.log_level = "verbose".to_string()),
+                false,
+            ),
+            (
+                "bad checksum fmt",
+                Box::new(|o| o.checksum = "sha256".to_string()),
+                false,
+            ),
+            (
+                "bad checksum algo",
+                Box::new(|o| o.checksum = "crc32:deadbeef".to_string()),
+                false,
+            ),
+            (
+                "good checksum",
+                Box::new(|o| o.checksum = format!("sha256:{}", "a".repeat(64))),
+                true,
+            ),
+            (
+                "tls both set",
+                Box::new(|o| {
+                    o.rpc_tls_cert = "/a/b.crt".to_string();
+                    o.rpc_tls_key = "/a/b.key".to_string();
+                }),
+                true,
+            ),
+            (
+                "tls cert only",
+                Box::new(|o| o.rpc_tls_cert = "/a/b.crt".to_string()),
+                false,
+            ),
+            (
+                "tls key only",
+                Box::new(|o| o.rpc_tls_key = "/a/b.key".to_string()),
+                false,
+            ),
+            (
+                "profile aria2c",
+                Box::new(|o| o.profile = "aria2c".to_string()),
+                true,
+            ),
+            (
+                "profile both",
+                Box::new(|o| o.profile = "both".to_string()),
+                true,
+            ),
+            (
+                "profile smart",
+                Box::new(|o| o.profile = "smart".to_string()),
+                true,
+            ),
+            (
+                "profile bogus",
+                Box::new(|o| o.profile = "banana".to_string()),
+                false,
+            ),
+            (
+                "jobs + aria2c",
+                Box::new(|o| {
+                    o.profile = "aria2c".to_string();
+                    o.jobs = 4;
+                }),
+                false,
+            ),
+            (
+                "jobs + smart",
+                Box::new(|o| {
+                    o.profile = "smart".to_string();
+                    o.jobs = 4;
+                }),
+                true,
+            ),
+            (
+                "jobs + smart > c",
+                Box::new(|o| {
+                    o.profile = "smart".to_string();
+                    o.jobs = 9;
+                    o.connections = 4;
+                }),
+                true,
+            ),
+            (
+                "split + aria2c ok",
+                Box::new(|o| {
+                    o.profile = "aria2c".to_string();
+                    o.split = 4;
+                }),
+                true,
+            ),
+            (
+                "max-conn-per-server 0",
+                Box::new(|o| {
+                    o.profile = "aria2c".to_string();
+                    o.max_conn_per_server = 0;
+                }),
+                false,
+            ),
             ("jobs=-1", Box::new(|o| o.jobs = -1), false),
-            ("listen-all with secret", Box::new(|o| { o.rpc_listen_all = true; o.rpc_secret = "tok".to_string(); }), true),
-            ("listen-all with tls but no secret", Box::new(|o| { o.rpc_listen_all = true; o.rpc_tls_cert = "/a/b.crt".to_string(); o.rpc_tls_key = "/a/b.key".to_string(); }), false),
-            ("listen-all with tls and secret", Box::new(|o| { o.rpc_listen_all = true; o.rpc_secret = "tok".to_string(); o.rpc_tls_cert = "/a/b.crt".to_string(); o.rpc_tls_key = "/a/b.key".to_string(); }), true),
-            ("connections above i32", Box::new(|o| o.connections = i32::MAX as i64 + 1), false),
-            ("split above i32", Box::new(|o| { o.profile = "aria2c".to_string(); o.split = i32::MAX as i64 + 1; }), false),
-            ("retry above i32", Box::new(|o| o.retry = i32::MAX as i64 + 1), false),
-            ("max-redirect above i32", Box::new(|o| o.max_redirect = i32::MAX as i64 + 1), false),
-            ("jobs above i32", Box::new(|o| o.jobs = i32::MAX as i64 + 1), false),
-            ("max-conn-per-server above i32", Box::new(|o| { o.profile = "aria2c".to_string(); o.max_conn_per_server = i32::MAX as i64 + 1; }), false),
+            (
+                "listen-all with secret",
+                Box::new(|o| {
+                    o.rpc_listen_all = true;
+                    o.rpc_secret = "tok".to_string();
+                }),
+                true,
+            ),
+            (
+                "listen-all with tls but no secret",
+                Box::new(|o| {
+                    o.rpc_listen_all = true;
+                    o.rpc_tls_cert = "/a/b.crt".to_string();
+                    o.rpc_tls_key = "/a/b.key".to_string();
+                }),
+                false,
+            ),
+            (
+                "listen-all with tls and secret",
+                Box::new(|o| {
+                    o.rpc_listen_all = true;
+                    o.rpc_secret = "tok".to_string();
+                    o.rpc_tls_cert = "/a/b.crt".to_string();
+                    o.rpc_tls_key = "/a/b.key".to_string();
+                }),
+                true,
+            ),
+            (
+                "connections above i32",
+                Box::new(|o| o.connections = i32::MAX as i64 + 1),
+                false,
+            ),
+            (
+                "split above i32",
+                Box::new(|o| {
+                    o.profile = "aria2c".to_string();
+                    o.split = i32::MAX as i64 + 1;
+                }),
+                false,
+            ),
+            (
+                "retry above i32",
+                Box::new(|o| o.retry = i32::MAX as i64 + 1),
+                false,
+            ),
+            (
+                "max-redirect above i32",
+                Box::new(|o| o.max_redirect = i32::MAX as i64 + 1),
+                false,
+            ),
+            (
+                "jobs above i32",
+                Box::new(|o| o.jobs = i32::MAX as i64 + 1),
+                false,
+            ),
+            (
+                "max-conn-per-server above i32",
+                Box::new(|o| {
+                    o.profile = "aria2c".to_string();
+                    o.max_conn_per_server = i32::MAX as i64 + 1;
+                }),
+                false,
+            ),
         ];
         for (name, mut_, ok) in cases {
             let mut o = default_o();
@@ -1190,12 +1441,61 @@ mod tests {
         // Values set via apply() simulate config-file entries — validation
         // applies to final merged values.
         let cases: &[(&str, Box<dyn Fn(&mut Options)>, bool)] = &[
-            ("both + chunk-size via config", Box::new(|o| { o.profile = "both".to_string(); let _ = o.apply(&HashMap::from([("chunk-size".to_string(), "8M".to_string())])); }), false),
-            ("odm + split via config", Box::new(|o| { let _ = o.apply(&HashMap::from([("split".to_string(), "4".to_string())])); }), false),
-            ("odm + min-split-size via config", Box::new(|o| { let _ = o.apply(&HashMap::from([("min-split-size".to_string(), "10M".to_string())])); }), false),
-            ("odm + max-conn-per-server via config", Box::new(|o| { let _ = o.apply(&HashMap::from([("max-connection-per-server".to_string(), "4".to_string())])); }), false),
-            ("listen-all via config no secret", Box::new(|o| { let _ = o.apply(&HashMap::from([("rpc-listen-all".to_string(), "true".to_string())])); }), false),
-            ("jobs=-1 via config", Box::new(|o| { let _ = o.apply(&HashMap::from([("jobs".to_string(), "-1".to_string())])); }), false),
+            (
+                "both + chunk-size via config",
+                Box::new(|o| {
+                    o.profile = "both".to_string();
+                    let _ = o.apply(&HashMap::from([(
+                        "chunk-size".to_string(),
+                        "8M".to_string(),
+                    )]));
+                }),
+                false,
+            ),
+            (
+                "odm + split via config",
+                Box::new(|o| {
+                    let _ = o.apply(&HashMap::from([("split".to_string(), "4".to_string())]));
+                }),
+                false,
+            ),
+            (
+                "odm + min-split-size via config",
+                Box::new(|o| {
+                    let _ = o.apply(&HashMap::from([(
+                        "min-split-size".to_string(),
+                        "10M".to_string(),
+                    )]));
+                }),
+                false,
+            ),
+            (
+                "odm + max-conn-per-server via config",
+                Box::new(|o| {
+                    let _ = o.apply(&HashMap::from([(
+                        "max-connection-per-server".to_string(),
+                        "4".to_string(),
+                    )]));
+                }),
+                false,
+            ),
+            (
+                "listen-all via config no secret",
+                Box::new(|o| {
+                    let _ = o.apply(&HashMap::from([(
+                        "rpc-listen-all".to_string(),
+                        "true".to_string(),
+                    )]));
+                }),
+                false,
+            ),
+            (
+                "jobs=-1 via config",
+                Box::new(|o| {
+                    let _ = o.apply(&HashMap::from([("jobs".to_string(), "-1".to_string())]));
+                }),
+                false,
+            ),
         ];
         for (name, mut_, ok) in cases {
             let mut o = default_o();
@@ -1209,7 +1509,13 @@ mod tests {
     #[test]
     fn test_resolve_urls_space_separated() {
         let mut o = default_o();
-        let urls = o.resolve_urls(&["https://a/x?a=1,2".to_string(), "https://b/y".to_string(), "https://c/z".to_string()]).unwrap();
+        let urls = o
+            .resolve_urls(&[
+                "https://a/x?a=1,2".to_string(),
+                "https://b/y".to_string(),
+                "https://c/z".to_string(),
+            ])
+            .unwrap();
         assert_eq!(urls.len(), 3);
         assert_eq!(urls[0], "https://a/x?a=1,2");
     }
@@ -1218,7 +1524,9 @@ mod tests {
     fn test_resolve_urls_legacy_comma() {
         // The legacy comma-delimited single-arg form is gone: one arg = one URL.
         let mut o = default_o();
-        let urls = o.resolve_urls(&["https://a/x,https://b/y,https://c/z".to_string()]).unwrap();
+        let urls = o
+            .resolve_urls(&["https://a/x,https://b/y,https://c/z".to_string()])
+            .unwrap();
         assert_eq!(urls.len(), 1);
         assert_eq!(urls[0], "https://a/x,https://b/y,https://c/z");
     }
@@ -1226,7 +1534,9 @@ mod tests {
     #[test]
     fn test_resolve_urls_single_url_with_comma_not_split() {
         let mut o = default_o();
-        let urls = o.resolve_urls(&["https://h/path?ids=1,2,3".to_string()]).unwrap();
+        let urls = o
+            .resolve_urls(&["https://h/path?ids=1,2,3".to_string()])
+            .unwrap();
         assert_eq!(urls.len(), 1);
     }
 
@@ -1267,7 +1577,10 @@ mod tests {
     #[test]
     fn test_setup_marks_changed() {
         let o = setup(&["-c".to_string(), "9".into(), "-j".to_string(), "3".into()]).unwrap();
-        assert!(o.is_set("connections"), "connections should be marked changed");
+        assert!(
+            o.is_set("connections"),
+            "connections should be marked changed"
+        );
         assert!(!o.is_set("quiet"));
         assert!(o.is_set("jobs"), "jobs (via -j) should be marked changed");
         assert_eq!(o.connections, 9);
@@ -1286,12 +1599,21 @@ mod tests {
         for want in ["session=abc123", "token=XYZ", "theme=dark"] {
             assert!(hdr.contains(want), "cookie header missing {want:?}: {hdr}");
         }
-        assert!(hdr.starts_with("Cookie: "), "header must start 'Cookie: ': {hdr:?}");
-        assert!(cookie_header(&dir.join("nope.txt").to_string_lossy()).is_err(), "missing file → error");
+        assert!(
+            hdr.starts_with("Cookie: "),
+            "header must start 'Cookie: ': {hdr:?}"
+        );
+        assert!(
+            cookie_header(&dir.join("nope.txt").to_string_lossy()).is_err(),
+            "missing file → error"
+        );
         let empty = dir.join("empty.txt");
         std::fs::write(&empty, "# only comments\n\n").unwrap();
         let err = cookie_header(&empty.to_string_lossy()).unwrap_err();
-        assert!(err.contains("no cookies"), "want 'no cookies found', got {err}");
+        assert!(
+            err.contains("no cookies"),
+            "want 'no cookies found', got {err}"
+        );
         let _ = std::fs::remove_dir_all(&dir);
     }
 
@@ -1311,8 +1633,16 @@ mod tests {
         let got = parse_metalink(&path.to_string_lossy(), &mut o3).unwrap();
         assert_eq!(got.len(), 1, "metalink must yield ONE target (primary)");
         assert_eq!(got[0], "https://mirror1.example/x.iso");
-        assert_eq!(o3.mirrors, vec!["https://mirror2.example/x.iso"], "mirrors go to --mirror; first URL is primary");
-        assert_eq!(o3.checksum, format!("sha256:{}", "e".repeat(64)), "sha256 preferred over md5");
+        assert_eq!(
+            o3.mirrors,
+            vec!["https://mirror2.example/x.iso"],
+            "mirrors go to --mirror; first URL is primary"
+        );
+        assert_eq!(
+            o3.checksum,
+            format!("sha256:{}", "e".repeat(64)),
+            "sha256 preferred over md5"
+        );
         // Bad XML → clean error.
         let bad = dir.join("bad.meta4");
         std::fs::write(&bad, "not xml").unwrap();
@@ -1323,7 +1653,10 @@ mod tests {
     fn bool_flags_accept_explicit_false() {
         let mut o = default_ptr();
         let (changed, _) = super::cli_parse(
-            &["--continue=false".to_string(), "--check-certificate=false".to_string()],
+            &[
+                "--continue=false".to_string(),
+                "--check-certificate=false".to_string(),
+            ],
             &mut o,
         )
         .unwrap();
@@ -1341,19 +1674,31 @@ mod tests {
     fn bool_flag_does_not_consume_following_url() {
         let url = "http://127.0.0.1:8801/file.bin";
         let flags = [
-            "-y", "-q", "-x", "--yes", "--quiet", "--continue", "--dry-run",
-            "--auto-rename", "--skip-existing", "--check-certificate", "--rpc",
+            "-y",
+            "-q",
+            "-x",
+            "--yes",
+            "--quiet",
+            "--continue",
+            "--dry-run",
+            "--auto-rename",
+            "--skip-existing",
+            "--check-certificate",
+            "--rpc",
             "--rpc-listen-all",
         ];
         for flag in flags {
             let mut o = default_ptr();
             let (_, positional) =
                 super::cli_parse(&[flag.to_string(), url.to_string()], &mut o).unwrap();
-            assert_eq!(positional, vec![url.to_string()], "{flag} swallowed the URL");
+            assert_eq!(
+                positional,
+                vec![url.to_string()],
+                "{flag} swallowed the URL"
+            );
         }
         let mut o = default_ptr();
         super::cli_parse(&["-y".to_string(), url.to_string()], &mut o).unwrap();
         assert!(o.yes, "bare -y must still set yes=true");
     }
-
 }
