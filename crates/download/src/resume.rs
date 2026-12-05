@@ -8,7 +8,7 @@ use std::sync::atomic::Ordering;
 
 use crate::chunkqueue::Chunk;
 use crate::csha256::FastSha256;
-use crate::task::{Error, Task, Ctx, RESUME_PROBE_LEN, RESUME_VERIFY_CHUNKS};
+use crate::task::{Ctx, Error, Task, RESUME_PROBE_LEN, RESUME_VERIFY_CHUNKS};
 
 fn hex_of(h: FastSha256) -> String {
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
@@ -26,7 +26,11 @@ impl Task {
         if engines.is_empty() {
             drop(engines);
             let cs = self.layout_chunk_size(0);
-            let cs = if cs < 1 { self.options().chunk_size } else { cs };
+            let cs = if cs < 1 {
+                self.options().chunk_size
+            } else {
+                cs
+            };
             let queue = self.queue.lock().unwrap().clone();
             return queue
                 .as_ref()
@@ -34,11 +38,23 @@ impl Task {
                 .unwrap_or_default();
         }
         let mut out: Vec<Chunk> = Vec::new();
-        out.extend(engines[0].completed_spans(self.options().chunk_size, self.split_at.load(Ordering::SeqCst), n));
-        let seg = if seg2 < 1 { self.options().chunk_size } else { seg2 };
+        out.extend(engines[0].completed_spans(
+            self.options().chunk_size,
+            self.split_at.load(Ordering::SeqCst),
+            n,
+        ));
+        let seg = if seg2 < 1 {
+            self.options().chunk_size
+        } else {
+            seg2
+        };
         let split_at = self.split_at.load(Ordering::SeqCst);
         for s in engines[1].completed_spans(seg, pr.total_size - split_at, n) {
-            out.push(Chunk { start: split_at + s.start, end: split_at + s.end, index: -1 });
+            out.push(Chunk {
+                start: split_at + s.start,
+                end: split_at + s.end,
+                index: -1,
+            });
         }
         out
     }
@@ -71,9 +87,15 @@ impl Task {
                 .get_range(&pr.final_url, s.start, end, "")
                 .await
                 .map_err(|e| format!("resume check at {}: {}", s.start, e))?;
-            let got = resp.bytes().await.map_err(|e| format!("resume check at {}: {e}", s.start))?;
+            let got = resp
+                .bytes()
+                .await
+                .map_err(|e| format!("resume check at {}: {e}", s.start))?;
             if got.len() < want {
-                return Err(format!("resume check at {}: EOF (want {want} bytes)", s.start));
+                return Err(format!(
+                    "resume check at {}: EOF (want {want} bytes)",
+                    s.start
+                ));
             }
             let mut disk_buf = vec![0u8; want];
             {
@@ -84,7 +106,10 @@ impl Task {
                     .map_err(|e| format!("resume check at {}: {e}", s.start))?;
             }
             if disk_buf != got[..want] {
-                return Err(format!("resume check at {}: on-disk data differs from server", s.start));
+                return Err(format!(
+                    "resume check at {}: on-disk data differs from server",
+                    s.start
+                ));
             }
         }
         Ok(())
@@ -140,12 +165,21 @@ impl Task {
         if hashes.is_empty() {
             return None;
         }
-        Some(completed.iter().filter_map(|off| hashes.get(off).cloned().map(|s| (*off, s))).collect())
+        Some(
+            completed
+                .iter()
+                .filter_map(|off| hashes.get(off).cloned().map(|s| (*off, s)))
+                .collect(),
+        )
     }
 
     /// `verify_resumed_data` — composes local-disk per-chunk hashes + the
     /// sampled server-side compare. Either failure → re-download from scratch.
-    pub async fn verify_resumed_data(&self, ctx: &Ctx, cf: Option<&storage::ControlFile>) -> Result<(), Error> {
+    pub async fn verify_resumed_data(
+        &self,
+        ctx: &Ctx,
+        cf: Option<&storage::ControlFile>,
+    ) -> Result<(), Error> {
         if self.has_full_hash_coverage(cf) {
             self.verify_resumed_hashes(cf.unwrap())?;
         }
@@ -158,7 +192,9 @@ impl Task {
         if cf.chunk_hashes.as_ref().map_or(true, |m| m.is_empty()) {
             return false;
         }
-        cf.completed_offsets().iter().all(|off| cf.chunk_hash(*off).is_some())
+        cf.completed_offsets()
+            .iter()
+            .all(|off| cf.chunk_hash(*off).is_some())
     }
 
     /// `verify_resumed_hashes` — per-chunk SHA-256 of on-disk bytes
@@ -175,11 +211,15 @@ impl Task {
         let mut buf = vec![0u8; 65536];
         for off in starts {
             let Some(want) = cf.chunk_hash(off) else {
-                return Err(Error::msg(format!("resume hash check at {off}: no recorded hash for completed chunk")));
+                return Err(Error::msg(format!(
+                    "resume hash check at {off}: no recorded hash for completed chunk"
+                )));
             };
             let (start, end) = self.chunk_span(off);
             if end < start {
-                return Err(Error::msg(format!("resume hash check at {off}: invalid span [{start}, {end}]")));
+                return Err(Error::msg(format!(
+                    "resume hash check at {off}: invalid span [{start}, {end}]"
+                )));
             }
             let mut h = FastSha256::new();
             let mut pos = start;
@@ -193,7 +233,9 @@ impl Task {
                 pos += n;
             }
             if hex_of(h) != want {
-                return Err(Error::msg(format!("resume hash check at {off}: on-disk data differs from recorded hash")));
+                return Err(Error::msg(format!(
+                    "resume hash check at {off}: on-disk data differs from recorded hash"
+                )));
             }
         }
         Ok(())

@@ -18,7 +18,11 @@ pub fn bar(done: i64, total: i64, width: usize) -> String {
 pub fn bar_indeterminate(done: i64, total: i64, width: usize, pos: i64, prefix: &str) -> String {
     let width = width.max(2);
     if total <= 0 {
-        let p = if pos < 0 { (width / 2) as i64 } else { pos.clamp(0, (width - 1) as i64) };
+        let p = if pos < 0 {
+            (width / 2) as i64
+        } else {
+            pos.clamp(0, (width - 1) as i64)
+        };
         return bar_line(p as usize, width, prefix);
     }
     if done >= total {
@@ -32,7 +36,11 @@ pub fn bar_indeterminate(done: i64, total: i64, width: usize, pos: i64, prefix: 
 /// anchored to absolute cells, padded to exactly `width` display cells. The
 /// face is big ('C') on even cells (sitting on a dot) and small ('c') between.
 fn bar_line(eaten: usize, width: usize, prefix: &str) -> String {
-    let face = if eaten % 2 == 0 { PAC_FACE_ALT } else { PAC_FACE };
+    let face = if eaten % 2 == 0 {
+        PAC_FACE_ALT
+    } else {
+        PAC_FACE
+    };
     let p_len = prefix.chars().count();
     let avail = width.saturating_sub(p_len);
     if avail < 1 {

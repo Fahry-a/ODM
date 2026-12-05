@@ -23,7 +23,9 @@ impl Task {
             // Go: io.ReadAll(io.LimitReader(resp.Body, 64*1024)).
             let b = resp.bytes().await.map_err(|e| Error::msg(e.to_string()))?;
             let end = b.len().min(64 * 1024);
-            Ok(parse_checksum_sidecar(String::from_utf8_lossy(&b[..end]).into_owned())?)
+            Ok(parse_checksum_sidecar(
+                String::from_utf8_lossy(&b[..end]).into_owned(),
+            )?)
         };
         tokio::select! {
             r = tokio::time::timeout(Duration::from_secs(30), fetch) => {
@@ -70,7 +72,11 @@ pub fn parse_checksum_sidecar(s: String) -> Result<String, Error> {
         "md5" | "sha1" | "sha256" => {}
         _ => return Err(Error::msg(format!("unsupported algorithm {algo:?}"))),
     }
-    Ok(format!("{}:{}", algo.to_lowercase(), hex_str.to_lowercase()))
+    Ok(format!(
+        "{}:{}",
+        algo.to_lowercase(),
+        hex_str.to_lowercase()
+    ))
 }
 
 #[cfg(test)]
@@ -80,10 +86,18 @@ mod tests {
     #[test]
     fn parses_sidecar_forms() {
         let sha = "a".repeat(64);
-        assert_eq!(parse_checksum_sidecar(format!("sha256:{sha}")).unwrap(), format!("sha256:{sha}"));
-        assert_eq!(parse_checksum_sidecar(format!("{sha}  file.iso")).unwrap(), format!("sha256:{sha}"));
         assert_eq!(
-            parse_checksum_sidecar(format!("{:x}", 0u128)).unwrap_err().to_string(),
+            parse_checksum_sidecar(format!("sha256:{sha}")).unwrap(),
+            format!("sha256:{sha}")
+        );
+        assert_eq!(
+            parse_checksum_sidecar(format!("{sha}  file.iso")).unwrap(),
+            format!("sha256:{sha}")
+        );
+        assert_eq!(
+            parse_checksum_sidecar(format!("{:x}", 0u128))
+                .unwrap_err()
+                .to_string(),
             "unrecognised digest form \"0\""
         );
         assert!(parse_checksum_sidecar("crc32:deadbeef".to_string()).is_err());

@@ -6,7 +6,10 @@ use std::path::Path;
 /// `unique_name` — returns dir/name rewritten to base.N.ext with the lowest
 /// N≥1 that doesn't exist yet.
 pub fn unique_name(dir: &str, name: &str) -> String {
-    let ext = Path::new(name).extension().map(|e| format!(".{}", e.to_string_lossy())).unwrap_or_default();
+    let ext = Path::new(name)
+        .extension()
+        .map(|e| format!(".{}", e.to_string_lossy()))
+        .unwrap_or_default();
     let base = name.strip_suffix(&ext).unwrap_or(name).to_string();
     let mut i = 1u32;
     loop {
@@ -62,7 +65,11 @@ pub fn flatten_filename(name: &str) -> String {
             // fallthrough: keep `name` unless it differs
         }
     }
-    if Path::new(&name).parent().map(|p| !p.as_os_str().is_empty()).unwrap_or(false) {
+    if Path::new(&name)
+        .parent()
+        .map(|p| !p.as_os_str().is_empty())
+        .unwrap_or(false)
+    {
         // contains separator → already flattened
     }
     // After flattening there are no separators; if the name is "." or ".." we

@@ -32,15 +32,27 @@ pub fn check_latest() -> Result<(String, String), String> {
     }
     let release: serde_json::Value =
         serde_json::from_slice(&out.stdout).map_err(|e| format!("GitHub API: {e}"))?;
-    let tag = release.get("tag_name").and_then(|v| v.as_str()).unwrap_or("").to_string();
+    let tag = release
+        .get("tag_name")
+        .and_then(|v| v.as_str())
+        .unwrap_or("")
+        .to_string();
     let ver = tag.strip_prefix('v').unwrap_or(&tag).to_string();
     if ver.is_empty() {
         return Err("GitHub API: empty tag_name".into());
     }
-    Ok((ver.clone(), format!(
-        "https://github.com/{}/{}/releases/download/v{}/odm_{}_{}_{}.tar.gz",
-        REPO_OWNER, REPO_NAME, ver, ver, goos(), goarch()
-    )))
+    Ok((
+        ver.clone(),
+        format!(
+            "https://github.com/{}/{}/releases/download/v{}/odm_{}_{}_{}.tar.gz",
+            REPO_OWNER,
+            REPO_NAME,
+            ver,
+            ver,
+            goos(),
+            goarch()
+        ),
+    ))
 }
 
 /// `compare_versions` compares two semver strings (major.minor.patch).
@@ -117,7 +129,10 @@ pub fn detect_install_method() -> InstallMethod {
         None => return InstallMethod::MethodManual,
     };
     let home = env::var_os("HOME").map(PathBuf::from).unwrap_or_default();
-    let self_dirs = [home.join(".local").join("bin"), PathBuf::from("/usr/local/bin")];
+    let self_dirs = [
+        home.join(".local").join("bin"),
+        PathBuf::from("/usr/local/bin"),
+    ];
     for d in self_dirs {
         if dir == Some(d) {
             return InstallMethod::MethodSelf;
@@ -129,7 +144,9 @@ pub fn detect_install_method() -> InstallMethod {
 fn is_aur() -> bool {
     // Check if pacman exists first — on Android/Termux exec.LookPath SIGSYS,
     // so stat the common locations instead.
-    let has_pacman = ["/usr/bin/pacman", "/usr/local/bin/pacman"].iter().any(|p| Path::new(p).exists());
+    let has_pacman = ["/usr/bin/pacman", "/usr/local/bin/pacman"]
+        .iter()
+        .any(|p| Path::new(p).exists());
     if !has_pacman {
         return false;
     }
@@ -180,7 +197,11 @@ fn run_aur() -> io::Result<()> {
         }
         Some(helper) => {
             println!("running: {helper} -S odm-bin");
-            Command::new(helper).arg("-S").arg("odm-bin").status().map(|_| ())
+            Command::new(helper)
+                .arg("-S")
+                .arg("odm-bin")
+                .status()
+                .map(|_| ())
         }
     }
 }
@@ -204,7 +225,11 @@ pub fn run_install_script() -> io::Result<()> {
     let mut tmp_path = PathBuf::new();
     for n in 0..100u32 {
         let candidate = tmp_dir.join(format!("odm-install-{}-{}.sh", std::process::id(), n));
-        let f = match OpenOptions::new().write(true).create_new(true).open(&candidate) {
+        let f = match OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&candidate)
+        {
             Ok(f) => f,
             Err(_) => continue,
         };
@@ -230,7 +255,9 @@ fn run_install_script_inner(tmp_path: &Path) -> io::Result<()> {
         .status()
         .map_err(|e| io::Error::other(format!("downloading install script: {e}")))?;
     if !dl.success() {
-        return Err(io::Error::other("downloading install script: non-zero exit"));
+        return Err(io::Error::other(
+            "downloading install script: non-zero exit",
+        ));
     }
     let sh = Command::new("bash")
         .arg(tmp_path)
@@ -258,7 +285,10 @@ pub fn hint(current_version: &str) -> Option<String> {
             let mut parts = data.splitn(2, '\n');
             if let (Some(ts_str), Some(cached_ver)) = (parts.next(), parts.next()) {
                 let ts: i64 = ts_str.parse().unwrap_or(0);
-                let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap_or(Duration::ZERO).as_secs() as i64;
+                let now = SystemTime::now()
+                    .duration_since(UNIX_EPOCH)
+                    .unwrap_or(Duration::ZERO)
+                    .as_secs() as i64;
                 if now - ts < HINT_CACHE_MAX_AGE_SECS {
                     return if compare_versions(current_version, cached_ver) < 0 {
                         Some(format!("→ update available: v{} (odm update)", cached_ver))
@@ -280,7 +310,10 @@ pub fn hint(current_version: &str) -> Option<String> {
         if let Some(dir) = cache_path.parent() {
             let _ = std::fs::create_dir_all(dir);
         }
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+        let now = SystemTime::now()
+            .duration_since(UNIX_EPOCH)
+            .map(|d| d.as_secs())
+            .unwrap_or(0);
         let _ = std::fs::write(cache_path, format!("{now}\n{latest_ver}"));
     }
 
@@ -291,7 +324,9 @@ pub fn hint(current_version: &str) -> Option<String> {
 }
 
 pub fn hint_cache_path() -> Option<PathBuf> {
-    let home = env::var_os("HOME").map(PathBuf::from).filter(|h| !h.as_os_str().is_empty())?;
+    let home = env::var_os("HOME")
+        .map(PathBuf::from)
+        .filter(|h| !h.as_os_str().is_empty())?;
     Some(home.join(HINT_CACHE_DIR).join(HINT_CACHE_FILE))
 }
 
@@ -315,7 +350,11 @@ mod tests {
             ("1.7.0", "v1.8.0", -1),
         ];
         for &(a, b, want) in cases {
-            assert_eq!(compare_versions(a, b), want, "compare_versions({a:?}, {b:?})");
+            assert_eq!(
+                compare_versions(a, b),
+                want,
+                "compare_versions({a:?}, {b:?})"
+            );
         }
     }
 

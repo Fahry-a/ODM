@@ -67,7 +67,8 @@ impl Task {
         if opts.profile == "aria2c" && self.aria_split.load(Ordering::SeqCst) > 0 {
             if let Some(pr) = self.probe.lock().unwrap().as_ref() {
                 if pr.total_size > 0 {
-                    let (_, seg) = aria_split(pr.total_size, opts.split as i64, opts.min_split_size);
+                    let (_, seg) =
+                        aria_split(pr.total_size, opts.split as i64, opts.min_split_size);
                     return seg;
                 }
             }
@@ -117,7 +118,9 @@ impl Task {
     /// `persist_control` — records completed chunk offsets + per-chunk
     /// SHA-256 hashes for resume. Mutex-guarded (Go: t.mu).
     pub fn persist_control(&self) {
-        let Some(pr) = self.probe.lock().unwrap().as_ref().cloned() else { return };
+        let Some(pr) = self.probe.lock().unwrap().as_ref().cloned() else {
+            return;
+        };
         if self.queue.lock().unwrap().is_none() {
             return;
         }
@@ -154,7 +157,9 @@ impl Task {
         let op = self.output_path();
         let cf_chunk = self.effective_chunk_size();
         let cf_opts = self.options().clone();
-        let cf_hashes = self.snapshot_chunk_hashes(&completed).map(|m| m.into_iter().collect());
+        let cf_hashes = self
+            .snapshot_chunk_hashes(&completed)
+            .map(|m| m.into_iter().collect());
         let cf = storage::ControlFile {
             url: self.url.clone(),
             final_url: Some(pr.final_url.clone()),
@@ -178,7 +183,10 @@ impl Task {
                 // Best-effort by contract — a warn once per task.
                 self.logf(
                     "warn",
-                    format!("could not persist resume state {}: {e}", storage::control_path(&op)),
+                    format!(
+                        "could not persist resume state {}: {e}",
+                        storage::control_path(&op)
+                    ),
                 );
             }
         }

@@ -47,8 +47,17 @@ pub struct Plan {
 ///   - A file without Range support is capped at 1; the surplus is given to
 ///     the other active files.
 ///   - The live scheduler rebalances the same budget as tasks enter or leave.
-pub fn compute(c: i32, files: &[FileInput], jobs: i32, max_connections: i32) -> Result<Plan, String> {
-    let max_connections = if max_connections <= 0 { DEFAULT_MAX_CONNECTIONS } else { max_connections };
+pub fn compute(
+    c: i32,
+    files: &[FileInput],
+    jobs: i32,
+    max_connections: i32,
+) -> Result<Plan, String> {
+    let max_connections = if max_connections <= 0 {
+        DEFAULT_MAX_CONNECTIONS
+    } else {
+        max_connections
+    };
     let n = files.len();
     if n == 0 {
         return Err("no URLs provided".to_string());
@@ -60,12 +69,17 @@ pub fn compute(c: i32, files: &[FileInput], jobs: i32, max_connections: i32) -> 
         return Err("jobs (-j) must not be negative".to_string());
     }
 
-    let mut plan = Plan { connection_budget: c, ..Default::default() };
+    let mut plan = Plan {
+        connection_budget: c,
+        ..Default::default()
+    };
 
     // Warning when the user explicitly raised the budget above the ceiling.
     // Still proceed — the user opted in.
     if c > max_connections {
-        plan.warning = format!("connections above {max_connections} may get throttled/blocked by some servers");
+        plan.warning = format!(
+            "connections above {max_connections} may get throttled/blocked by some servers"
+        );
     }
 
     // Unset jobs means "all URLs". Cap by the budget so every active file gets
@@ -146,7 +160,12 @@ mod tests {
     use super::*;
 
     fn mk_range(n: usize) -> Vec<FileInput> {
-        (0..n).map(|_| FileInput { url: "u".into(), supports_range: true }).collect()
+        (0..n)
+            .map(|_| FileInput {
+                url: "u".into(),
+                supports_range: true,
+            })
+            .collect()
     }
 
     fn total_conns(p: &Plan) -> i32 {
@@ -216,8 +235,16 @@ mod tests {
 
     #[test]
     fn rebalance_enabled_for_every_batch() {
-        assert!(compute(25, &mk_range(3), 0, 32).unwrap().rebalance_connections);
-        assert!(compute(25, &mk_range(3), 1, 32).unwrap().rebalance_connections);
+        assert!(
+            compute(25, &mk_range(3), 0, 32)
+                .unwrap()
+                .rebalance_connections
+        );
+        assert!(
+            compute(25, &mk_range(3), 1, 32)
+                .unwrap()
+                .rebalance_connections
+        );
     }
 
     #[test]
@@ -231,7 +258,12 @@ mod tests {
 
     #[test]
     fn all_non_range_leaves_surplus_unused() {
-        let files: Vec<FileInput> = (0..3).map(|_| FileInput { url: "u".into(), supports_range: false }).collect();
+        let files: Vec<FileInput> = (0..3)
+            .map(|_| FileInput {
+                url: "u".into(),
+                supports_range: false,
+            })
+            .collect();
         let p = compute(25, &files, 3, 32).unwrap();
         assert!(p.parallel.iter().all(|a| a.connections == 1));
         assert_eq!(total_conns(&p), 3);

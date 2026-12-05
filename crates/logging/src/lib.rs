@@ -69,7 +69,11 @@ pub fn new(level: Level, log_file: &str) -> io::Result<Logger> {
             .map_err(|e| io::Error::other(format!("--log {log_file:?}: {e}")))?;
         file = Some(f);
     }
-    Ok(Logger { level, out: Mutex::new(Box::new(io::stderr())), file })
+    Ok(Logger {
+        level,
+        out: Mutex::new(Box::new(io::stderr())),
+        file,
+    })
 }
 
 impl Logger {
@@ -139,7 +143,10 @@ impl Logger {
 /// Go-log-header equivalent: `2026/11/20 17:13:55 ` (LstdFlags: date, space,
 /// time, space), in the process's local timezone like Go's standard logger.
 fn timestamp_header() -> String {
-    let secs = SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_secs()).unwrap_or(0);
+    let secs = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
     format_log_timestamp(secs as i64, local_utc_offset())
 }
 
@@ -271,10 +278,16 @@ mod tests {
             l.warn(format_args!("w={}", 3));
             l.error(format_args!("e={}", 4));
             for w in want {
-                assert!(contains(&buf, w), "level {level:?}: missing expected tag {w:?}");
+                assert!(
+                    contains(&buf, w),
+                    "level {level:?}: missing expected tag {w:?}"
+                );
             }
             for d in drop {
-                assert!(!contains(&buf, d), "level {level:?}: tag {d:?} should be filtered");
+                assert!(
+                    !contains(&buf, d),
+                    "level {level:?}: tag {d:?} should be filtered"
+                );
             }
         }
     }
@@ -302,7 +315,10 @@ mod tests {
 
         let body = std::fs::read_to_string(&log_path).unwrap();
         for want in ["INFO: alpha", "WARN: beta", "ERROR: gamma"] {
-            assert!(body.contains(want), "missing {want:?} in file mirror:\n{body}");
+            assert!(
+                body.contains(want),
+                "missing {want:?} in file mirror:\n{body}"
+            );
         }
         let _ = std::fs::remove_dir_all(&dir);
     }
@@ -313,7 +329,10 @@ mod tests {
             Err(e) => e,
             Ok(_) => panic!("want error for bad log path"),
         };
-        assert!(err.to_string().contains("--log"), "error should mention --log: {err}");
+        assert!(
+            err.to_string().contains("--log"),
+            "error should mention --log: {err}"
+        );
     }
 
     #[test]
@@ -347,7 +366,10 @@ mod tests {
             assert!(out.contains(keep), "missing {keep:?} in {out:?}");
         }
         for drop_ in ["DEBUG: msg-debug", "INFO: msg-info", "INFO: msg-unknown"] {
-            assert!(!out.contains(drop_), "level warn must filter {drop_:?} in {out:?}");
+            assert!(
+                !out.contains(drop_),
+                "level warn must filter {drop_:?} in {out:?}"
+            );
         }
     }
 }

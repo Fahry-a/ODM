@@ -233,17 +233,21 @@ mod tests {
             ..Default::default()
         };
         save_control(&d, &expected).unwrap();
-        assert!(Path::new(&control_path(&d)).exists(), "control file not written");
+        assert!(
+            Path::new(&control_path(&d)).exists(),
+            "control file not written"
+        );
         let out = load_control(&d).unwrap();
-        assert_eq!(out, expected, "round-trip mismatch\nexpected={expected:?}\nactual={out:?}");
+        assert_eq!(
+            out, expected,
+            "round-trip mismatch\nexpected={expected:?}\nactual={out:?}"
+        );
     }
 
     #[test]
     fn test_load_control_missing_file_is_not_exist() {
-        let dir = std::env::temp_dir().join(format!(
-            "odm-storage-resume-missing-{}",
-            std::process::id()
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("odm-storage-resume-missing-{}", std::process::id()));
         let _ = fs::remove_dir_all(&dir);
         fs::create_dir_all(&dir).unwrap();
         let d = dir.join("missing.bin").to_str().unwrap().to_string();
@@ -257,7 +261,10 @@ mod tests {
     fn test_load_control_corrupt_file_is_error() {
         let d = dest();
         fs::write(control_path(&d), "{not json").unwrap();
-        assert!(load_control(&d).is_err(), "want error for corrupt control file");
+        assert!(
+            load_control(&d).is_err(),
+            "want error for corrupt control file"
+        );
     }
 
     #[test]
@@ -275,13 +282,23 @@ mod tests {
         let raw: serde_json::Value = serde_json::from_slice(&b).unwrap();
         assert_eq!(raw["url"], "u");
         assert_eq!(raw["total_size"].as_i64(), Some(10));
-        assert!(raw.get("etag").is_none(), "etag should be omitted when unset");
+        assert!(
+            raw.get("etag").is_none(),
+            "etag should be omitted when unset"
+        );
     }
 
     #[test]
     fn test_save_control_no_leftover_tmp() {
         let d = dest();
-        save_control(&d, &ControlFile { url: "u".into(), ..Default::default() }).unwrap();
+        save_control(
+            &d,
+            &ControlFile {
+                url: "u".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         assert!(!Path::new(&format!("{}.tmp", control_path(&d))).exists());
     }
 
@@ -323,7 +340,10 @@ mod tests {
     #[test]
     fn test_chunk_hash_helpers() {
         let mut cf = ControlFile::default();
-        assert!(cf.chunk_hash(0).is_none(), "legacy nil map must report not-found");
+        assert!(
+            cf.chunk_hash(0).is_none(),
+            "legacy nil map must report not-found"
+        );
         cf.chunk_hashes = Some(BTreeMap::from([(4096i64, "deadbeef".to_string())]));
         assert_eq!(cf.chunk_hash(4096).as_deref(), Some("deadbeef"));
         assert!(cf.chunk_hash(8192).is_none());
@@ -332,7 +352,14 @@ mod tests {
     #[test]
     fn test_save_control_omits_empty_chunk_hashes() {
         let d = dest();
-        save_control(&d, &ControlFile { url: "u".into(), ..Default::default() }).unwrap();
+        save_control(
+            &d,
+            &ControlFile {
+                url: "u".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         let b = fs::read(control_path(&d)).unwrap();
         let raw: serde_json::Value = serde_json::from_slice(&b).unwrap();
         assert!(raw.get("chunk_hashes").is_none());
@@ -342,7 +369,14 @@ mod tests {
     fn test_remove_control_idempotent() {
         let d = dest();
         remove_control(&d).unwrap();
-        save_control(&d, &ControlFile { url: "u".into(), ..Default::default() }).unwrap();
+        save_control(
+            &d,
+            &ControlFile {
+                url: "u".into(),
+                ..Default::default()
+            },
+        )
+        .unwrap();
         remove_control(&d).unwrap();
         remove_control(&d).unwrap();
     }

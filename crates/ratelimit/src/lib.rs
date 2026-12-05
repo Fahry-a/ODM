@@ -28,7 +28,12 @@ struct Bucket {
 
 impl Bucket {
     fn new(limit: f64, burst: u64) -> Bucket {
-        Bucket { limit, burst, tokens: burst as f64, last: None }
+        Bucket {
+            limit,
+            burst,
+            tokens: burst as f64,
+            last: None,
+        }
     }
 
     fn refill(&mut self, now: Instant) {
@@ -324,9 +329,9 @@ pub fn parse_rate(spec: &str) -> Result<i64, String> {
     // the original spec.
     let q_spec = go_quote(spec);
     let q_trimmed = go_quote(s);
-    let v: f64 = s
-        .parse()
-        .map_err(|_| format!("invalid rate {q_spec}: strconv.ParseFloat: parsing {q_trimmed}: invalid syntax"))?;
+    let v: f64 = s.parse().map_err(|_| {
+        format!("invalid rate {q_spec}: strconv.ParseFloat: parsing {q_trimmed}: invalid syntax")
+    })?;
     if v.is_nan() || v.is_infinite() || v < 0.0 {
         return Err(format!("invalid rate {q_spec}"));
     }
@@ -342,7 +347,10 @@ pub fn parse_rate(spec: &str) -> Result<i64, String> {
 }
 
 fn now_unix_nanos() -> i64 {
-    SystemTime::now().duration_since(UNIX_EPOCH).map(|d| d.as_nanos() as i64).unwrap_or(0)
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_nanos() as i64)
+        .unwrap_or(0)
 }
 
 #[cfg(test)]
@@ -353,7 +361,7 @@ mod tests {
     #[tokio::test]
     async fn acquire_async_consumes_burst_and_clamps_to_burst() {
         let l = new("1000").unwrap(); // burst == 1000 tokens, starts full
-        // Request beyond burst: clamped to what was in the bucket.
+                                      // Request beyond burst: clamped to what was in the bucket.
         l.acquire_async(5000).await.unwrap();
         let tokens = l.inner.lock().unwrap().as_ref().unwrap().tokens;
         assert_eq!(tokens, 0.0);
@@ -401,7 +409,10 @@ mod tests {
         assert!(l.unlimited(), "empty spec must be unlimited");
         let start = Instant::now();
         l.acquire(1 << 30).unwrap();
-        assert!(start.elapsed() <= Duration::from_millis(50), "unlimited acquire must not block");
+        assert!(
+            start.elapsed() <= Duration::from_millis(50),
+            "unlimited acquire must not block"
+        );
     }
 
     #[test]
@@ -411,13 +422,22 @@ mod tests {
         // First Acquire(consumes burst bytes) → near-instant.
         let start = Instant::now();
         l.acquire(1024).unwrap();
-        assert!(start.elapsed() <= Duration::from_millis(50), "first acquire should be instant");
+        assert!(
+            start.elapsed() <= Duration::from_millis(50),
+            "first acquire should be instant"
+        );
         // Second Acquire must wait ~1 second to refill.
         let start = Instant::now();
         l.acquire(1024).unwrap();
         let elapsed = start.elapsed();
-        assert!(elapsed >= Duration::from_millis(600), "not throttled enough: {elapsed:?}");
-        assert!(elapsed <= Duration::from_secs(2), "over-throttled: {elapsed:?}");
+        assert!(
+            elapsed >= Duration::from_millis(600),
+            "not throttled enough: {elapsed:?}"
+        );
+        assert!(
+            elapsed <= Duration::from_secs(2),
+            "over-throttled: {elapsed:?}"
+        );
 
         // Reader wrapper honours the same bucket.
         let payload = vec![b'x'; 512]; // half of burst after drain
@@ -430,9 +450,16 @@ mod tests {
     #[test]
     fn test_adaptive_back_off() {
         let l = new("1M").unwrap();
-        assert!(l.back_off_signal(), "first BackOffSignal should report a change");
+        assert!(
+            l.back_off_signal(),
+            "first BackOffSignal should report a change"
+        );
         assert_eq!(l.bytes.load(Ordering::Relaxed), 512 * 1024);
-        assert_eq!(l.configured.load(Ordering::Relaxed), 1024 * 1024, "configured drifted");
+        assert_eq!(
+            l.configured.load(Ordering::Relaxed),
+            1024 * 1024,
+            "configured drifted"
+        );
         l.reset_rate();
         assert_eq!(l.bytes.load(Ordering::Relaxed), 1024 * 1024);
         // Repeated halving floors at minAdaptiveBps and stops signalling.
