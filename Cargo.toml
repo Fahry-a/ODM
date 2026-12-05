@@ -4,6 +4,7 @@ members = [
     "crates/app",
     "crates/config",
     "crates/download",
+    "crates/pacman-ffi",
     "crates/logging",
     "crates/ratelimit",
     "crates/rpc",

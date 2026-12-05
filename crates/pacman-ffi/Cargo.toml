@@ -1,0 +1,13 @@
+[package]
+name = "pacman-ffi"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+crate-type = ["staticlib"]
+
+[dependencies]
+download = { path = "../download" }
+scheduler = { path = "../scheduler" }
+transport = { path = "../transport" }
+tokio = { version = "1", features = ["rt-multi-thread"] }
