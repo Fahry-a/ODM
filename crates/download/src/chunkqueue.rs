@@ -51,7 +51,11 @@ fn span(off: i64, chunk_size: i64, total_size: i64) -> Chunk {
     if end >= total_size {
         end = total_size - 1;
     }
-    Chunk { start: off, end, index: -1 }
+    Chunk {
+        start: off,
+        end,
+        index: -1,
+    }
 }
 
 #[derive(Default)]
@@ -71,12 +75,22 @@ impl ChunkQueue {
     /// bytes per chunk. If totalSize < 0 the queue has a single whole-file
     /// chunk (Start=0 End=-1) — the single-stream degeneration.
     pub fn new(total_size: i64, chunk_size: i64) -> ChunkQueue {
-        let q = ChunkQueue { mu: Mutex::new(ChunkQueueInner::default()) };
+        let q = ChunkQueue {
+            mu: Mutex::new(ChunkQueueInner::default()),
+        };
         if total_size < 0 {
-            q.mu.lock().unwrap().chunks.push_back(Chunk { index: 0, start: 0, end: -1 });
+            q.mu.lock().unwrap().chunks.push_back(Chunk {
+                index: 0,
+                start: 0,
+                end: -1,
+            });
             return q;
         }
-        let chunk_size = if chunk_size < 1 { DEFAULT_CHUNK_SIZE } else { chunk_size };
+        let chunk_size = if chunk_size < 1 {
+            DEFAULT_CHUNK_SIZE
+        } else {
+            chunk_size
+        };
         if total_size == 0 {
             return q;
         }
@@ -88,14 +102,21 @@ impl ChunkQueue {
             if end >= total_size {
                 end = total_size - 1;
             }
-            chunks.push_back(Chunk { index: idx, start, end });
+            chunks.push_back(Chunk {
+                index: idx,
+                start,
+                end,
+            });
             match end.checked_add(1) {
                 Some(next) => start = next,
                 None => break,
             }
             idx += 1;
         }
-        *q.mu.lock().unwrap() = ChunkQueueInner { chunks, ..Default::default() };
+        *q.mu.lock().unwrap() = ChunkQueueInner {
+            chunks,
+            ..Default::default()
+        };
         q
     }
 }
@@ -174,7 +195,9 @@ pub struct StaticQueue {
 impl StaticQueue {
     pub fn new(total_size: i64, n: i64) -> StaticQueue {
         let n = if n < 1 { 1 } else { n };
-        let q = StaticQueue { mu: Mutex::new(StaticQueueInner::default()) };
+        let q = StaticQueue {
+            mu: Mutex::new(StaticQueueInner::default()),
+        };
         if total_size <= 0 {
             return q;
         }
@@ -186,13 +209,20 @@ impl StaticQueue {
             if end >= total_size {
                 end = total_size - 1;
             }
-            chunks.push(Chunk { index: chunks.len() as i64, start, end });
+            chunks.push(Chunk {
+                index: chunks.len() as i64,
+                start,
+                end,
+            });
             match end.checked_add(1) {
                 Some(next) => start = next,
                 None => break,
             }
         }
-        *q.mu.lock().unwrap() = StaticQueueInner { chunks, ..Default::default() };
+        *q.mu.lock().unwrap() = StaticQueueInner {
+            chunks,
+            ..Default::default()
+        };
         q
     }
 }

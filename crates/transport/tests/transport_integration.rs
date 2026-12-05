@@ -19,8 +19,7 @@ fn read_headers(s: &mut TcpStream) -> Vec<u8> {
             Ok(0) => return buf,
             Ok(n) => {
                 buf.extend_from_slice(&tmp[..n]);
-                if buf.windows(4).any(|w| w == b"\r\n\r\n")
-                    || buf.windows(2).any(|w| w == b"\n\n")
+                if buf.windows(4).any(|w| w == b"\r\n\r\n") || buf.windows(2).any(|w| w == b"\n\n")
                 {
                     return buf;
                 }
@@ -31,7 +30,11 @@ fn read_headers(s: &mut TcpStream) -> Vec<u8> {
 }
 
 fn method_of(head: &[u8]) -> String {
-    String::from_utf8_lossy(head).split_whitespace().nth(0).unwrap_or("").to_string()
+    String::from_utf8_lossy(head)
+        .split_whitespace()
+        .nth(0)
+        .unwrap_or("")
+        .to_string()
 }
 
 fn header_of(head: &[u8], key: &str) -> String {
@@ -106,7 +109,10 @@ fn serve_no_range(payload: &[u8]) -> String {
             let payload = payload.clone();
             std::thread::spawn(move || {
                 let _head = read_headers(&mut s);
-                let resp = format!("HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n", payload.len());
+                let resp = format!(
+                    "HTTP/1.1 200 OK\r\nContent-Length: {}\r\n\r\n",
+                    payload.len()
+                );
                 let _ = s.write_all(resp.as_bytes());
                 let _ = s.write_all(&payload);
             });
@@ -181,7 +187,8 @@ fn serve_redirect_loop() -> String {
             };
             std::thread::spawn(move || {
                 let _head = read_headers(&mut s);
-                let _ = s.write_all(b"HTTP/1.1 302 Found\r\nLocation: /\r\nContent-Length: 0\r\n\r\n");
+                let _ =
+                    s.write_all(b"HTTP/1.1 302 Found\r\nLocation: /\r\nContent-Length: 0\r\n\r\n");
             });
         }
     });
@@ -216,7 +223,12 @@ fn atoi(s: &str) -> i64 {
 #[tokio::test]
 async fn test_probe_head_accepts_ranges() {
     let url = serve_range(&vec![0u8; 1000], false);
-    let c = new_client(ClientConfig { max_redirect: 5, check_certificate: true, ..Default::default() }).unwrap();
+    let c = new_client(ClientConfig {
+        max_redirect: 5,
+        check_certificate: true,
+        ..Default::default()
+    })
+    .unwrap();
     let pr = c.probe(&url).await.unwrap();
     assert!(pr.supports_range, "want range support, got {pr:?}");
     assert_eq!(pr.total_size, 1000);
@@ -226,16 +238,27 @@ async fn test_probe_head_accepts_ranges() {
 #[tokio::test]
 async fn test_probe_head_blocked_falls_back_to_range_get() {
     let url = serve_range(&vec![0u8; 500], true /* block HEAD */);
-    let c = new_client(ClientConfig { max_redirect: 5, ..Default::default() }).unwrap();
+    let c = new_client(ClientConfig {
+        max_redirect: 5,
+        ..Default::default()
+    })
+    .unwrap();
     let pr = c.probe(&url).await.unwrap();
-    assert!(pr.supports_range, "range probe fallback must succeed, got {pr:?}");
+    assert!(
+        pr.supports_range,
+        "range probe fallback must succeed, got {pr:?}"
+    );
     assert_eq!(pr.total_size, 500);
 }
 
 #[tokio::test]
 async fn test_probe_no_range_support_single_stream() {
     let url = serve_no_range(&vec![0u8; 256]);
-    let c = new_client(ClientConfig { max_redirect: 5, ..Default::default() }).unwrap();
+    let c = new_client(ClientConfig {
+        max_redirect: 5,
+        ..Default::default()
+    })
+    .unwrap();
     let pr = c.probe(&url).await.unwrap();
     assert!(!pr.supports_range, "must report no range support");
     assert!(pr.single_stream, "want single-stream, got {pr:?}");
@@ -261,7 +284,11 @@ async fn test_probe_does_not_drain_full_no_range_body() {
 #[tokio::test]
 async fn test_probe_sizeless_stream() {
     let url = serve_sizeless();
-    let c = new_client(ClientConfig { max_redirect: 5, ..Default::default() }).unwrap();
+    let c = new_client(ClientConfig {
+        max_redirect: 5,
+        ..Default::default()
+    })
+    .unwrap();
     let pr = c.probe(&url).await.unwrap();
     assert_eq!(pr.total_size, -1, "want sizeless (-1)");
     assert!(pr.single_stream, "sizeless must be single-stream");
@@ -270,7 +297,11 @@ async fn test_probe_sizeless_stream() {
 #[tokio::test]
 async fn test_get_range_partial_content() {
     let url = serve_range(b"0123456789ABCDEF", false);
-    let c = new_client(ClientConfig { max_redirect: 5, ..Default::default() }).unwrap();
+    let c = new_client(ClientConfig {
+        max_redirect: 5,
+        ..Default::default()
+    })
+    .unwrap();
     let resp = c.get_range(&url, 4, 7, "").await.unwrap();
     assert_eq!(resp.status().as_u16(), 206);
     let got = resp.bytes().await.unwrap();
@@ -280,7 +311,11 @@ async fn test_get_range_partial_content() {
 #[tokio::test]
 async fn test_redirect_limit() {
     let url = serve_redirect_loop();
-    let c = new_client(ClientConfig { max_redirect: 2, ..Default::default() }).unwrap();
+    let c = new_client(ClientConfig {
+        max_redirect: 2,
+        ..Default::default()
+    })
+    .unwrap();
     assert!(c.probe(&url).await.is_err());
 }
 
@@ -298,7 +333,9 @@ fn serve_one_redirect() -> String {
                 .unwrap_or("/")
                 .to_string();
             if path == "/final" {
-                let _ = s.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok");
+                let _ = s.write_all(
+                    b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok",
+                );
             } else {
                 let _ = s.write_all(b"HTTP/1.1 302 Found\r\nLocation: /final\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
             }
@@ -325,7 +362,9 @@ fn serve_two_redirects() -> String {
                     .unwrap_or("/")
                     .to_string();
                 if path == "/final" {
-                    let _ = s.write_all(b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok");
+                    let _ = s.write_all(
+                        b"HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 2\r\n\r\nok",
+                    );
                 } else {
                     let target = if path == "/" { "/one" } else { "/final" };
                     let resp = format!(
@@ -341,10 +380,18 @@ fn serve_two_redirects() -> String {
 
 #[tokio::test]
 async fn test_redirect_limit_allows_configured_hops() {
-    let c = new_client(ClientConfig { max_redirect: 1, ..Default::default() }).unwrap();
+    let c = new_client(ClientConfig {
+        max_redirect: 1,
+        ..Default::default()
+    })
+    .unwrap();
     let one = serve_one_redirect();
     let resp = c.new_get_request(&one).send().await.unwrap();
-    assert_eq!(resp.status().as_u16(), 200, "max_redirect=1 must allow one hop");
+    assert_eq!(
+        resp.status().as_u16(),
+        200,
+        "max_redirect=1 must allow one hop"
+    );
     assert_eq!(&resp.bytes().await.unwrap()[..], b"ok");
 
     let two = serve_two_redirects();
@@ -357,7 +404,11 @@ async fn test_redirect_limit_allows_configured_hops() {
 #[tokio::test]
 async fn test_redirect_budget_is_per_request_not_per_client() {
     let url = serve_two_redirects();
-    let c = new_client(ClientConfig { max_redirect: 3, ..Default::default() }).unwrap();
+    let c = new_client(ClientConfig {
+        max_redirect: 3,
+        ..Default::default()
+    })
+    .unwrap();
     // With a shared counter, the third request has already spent the budget
     // (2+2 redirects) and fails; the budget must reset per redirect chain.
     for _ in 0..4 {
@@ -379,8 +430,8 @@ const SOCKS_ATYP_FQDN: u8 = 0x03;
 /// One CONNECT request the proxy received.
 #[derive(Clone, Debug)]
 struct SocksReq {
-    atyp: u8,             // address type as sent by the client
-    host: String,         // target host as sent by the client (IP literal or FQDN)
+    atyp: u8,     // address type as sent by the client
+    host: String, // target host as sent by the client (IP literal or FQDN)
     #[allow(dead_code)]
     port: u16, // target port as sent by the client
 }
@@ -398,7 +449,11 @@ struct TestSocksServer {
 impl TestSocksServer {
     fn new(map_host: HashMap<String, String>) -> Arc<TestSocksServer> {
         let ln = TcpListener::bind("127.0.0.1:0").unwrap();
-        let s = Arc::new(TestSocksServer { ln, map_host, reqs: Arc::new(Mutex::new(Vec::new())) });
+        let s = Arc::new(TestSocksServer {
+            ln,
+            map_host,
+            reqs: Arc::new(Mutex::new(Vec::new())),
+        });
         let s2 = Arc::clone(&s);
         std::thread::spawn(move || s2.accept_loop());
         s
@@ -449,7 +504,11 @@ impl TestSocksServer {
             return;
         }
         let port = u16::from_be_bytes(portb);
-        self.reqs.lock().unwrap().push(SocksReq { atyp: req[3], host: host.clone(), port });
+        self.reqs.lock().unwrap().push(SocksReq {
+            atyp: req[3],
+            host: host.clone(),
+            port,
+        });
 
         // Resolve the target: an explicit mapping wins; loopback goes to
         // 127.0.0.1 (the origin listens on IPv4 loopback only; the client may
@@ -494,11 +553,15 @@ fn read_socks_addr(c: &mut TcpStream, atyp: u8) -> Option<String> {
     match atyp {
         SOCKS_ATYP_IPV4 => {
             let mut b = [0u8; 4];
-            c.read_exact(&mut b).ok().map(|_| Ipv4Addr::new(b[0], b[1], b[2], b[3]).to_string())
+            c.read_exact(&mut b)
+                .ok()
+                .map(|_| Ipv4Addr::new(b[0], b[1], b[2], b[3]).to_string())
         }
         SOCKS_ATYP_IPV6 => {
             let mut b = [0u8; 16];
-            c.read_exact(&mut b).ok().map(|_| Ipv6Addr::from(b).to_string())
+            c.read_exact(&mut b)
+                .ok()
+                .map(|_| Ipv6Addr::from(b).to_string())
         }
         SOCKS_ATYP_FQDN => {
             let mut l = [0u8; 1];
@@ -527,7 +590,9 @@ fn socks_origin(payload: &[u8]) -> String {
             std::thread::spawn(move || {
                 let head = read_headers(&mut s);
                 let rng = header_of(&head, "range");
-                let mut resp = String::from("HTTP/1.1 200 OK\r\nConnection: close\r\nAccept-Ranges: bytes\r\n");
+                let mut resp = String::from(
+                    "HTTP/1.1 200 OK\r\nConnection: close\r\nAccept-Ranges: bytes\r\n",
+                );
                 if rng.is_empty() {
                     resp.push_str(&format!("Content-Length: {}\r\n\r\n", payload.len()));
                     let _ = s.write_all(resp.as_bytes());
@@ -542,7 +607,9 @@ fn socks_origin(payload: &[u8]) -> String {
                         (s_, e)
                     }
                     None => {
-                        let _ = s.write_all(b"HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\n\r\n");
+                        let _ = s.write_all(
+                            b"HTTP/1.1 416 Range Not Satisfiable\r\nContent-Length: 0\r\n\r\n",
+                        );
                         return;
                     }
                 };
@@ -623,13 +690,22 @@ async fn test_socks5h_proxy_side_dns() {
     .unwrap();
 
     let target = format!("http://{fake_host}:{port}/");
-    let resp = c.get_range(&target, 0, payload.len() as i64 - 1, "").await.unwrap();
+    let resp = c
+        .get_range(&target, 0, payload.len() as i64 - 1, "")
+        .await
+        .unwrap();
     assert_eq!(resp.status().as_u16(), 206);
     let got = resp.bytes().await.unwrap();
     assert_eq!(&got[..], payload.as_slice());
 
-    let found = px.requests().iter().any(|r| r.atyp == SOCKS_ATYP_FQDN && r.host == fake_host);
-    assert!(found, "proxy never saw a CONNECT for {fake_host:?} (proxy-side DNS not used)");
+    let found = px
+        .requests()
+        .iter()
+        .any(|r| r.atyp == SOCKS_ATYP_FQDN && r.host == fake_host);
+    assert!(
+        found,
+        "proxy never saw a CONNECT for {fake_host:?} (proxy-side DNS not used)"
+    );
 }
 
 #[test]
@@ -696,7 +772,11 @@ fn test_socks5_proxy_invalid_url() {
         "ftp://example.com",        // unsupported scheme
     ] {
         assert!(
-            new_client(ClientConfig { proxy: u.to_string(), ..Default::default() }).is_err(),
+            new_client(ClientConfig {
+                proxy: u.to_string(),
+                ..Default::default()
+            })
+            .is_err(),
             "NewClient(Proxy={u:?}): expected an error, got nil"
         );
     }

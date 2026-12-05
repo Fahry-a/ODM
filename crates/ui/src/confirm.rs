@@ -12,7 +12,11 @@ use super::format_file_size;
 
 /// `ConfirmAsk` — read a Y/n answer, re-prompting on typos. Empty/y/yes confirms,
 /// n/no declines. EOF with no answer is a silent cancel.
-pub fn confirm_ask(inp: &mut dyn BufRead, out: &mut dyn Write, prompt: &str) -> std::io::Result<bool> {
+pub fn confirm_ask(
+    inp: &mut dyn BufRead,
+    out: &mut dyn Write,
+    prompt: &str,
+) -> std::io::Result<bool> {
     let mut line = String::new();
     loop {
         write!(out, "{prompt}")?;
@@ -43,10 +47,21 @@ pub fn confirm_single(
 ) -> std::io::Result<bool> {
     if use_color {
         writeln!(out, "  {YELLOW}File       :{RESET} {CYAN}{filename}{RESET}")?;
-        writeln!(out, "  {YELLOW}Size       :{RESET} {GREEN}{}{RESET}", format_file_size(size))?;
-        writeln!(out, "  {YELLOW}Connections:{RESET} {MAGENTA}{conns} parallel{RESET}")?;
+        writeln!(
+            out,
+            "  {YELLOW}Size       :{RESET} {GREEN}{}{RESET}",
+            format_file_size(size)
+        )?;
+        writeln!(
+            out,
+            "  {YELLOW}Connections:{RESET} {MAGENTA}{conns} parallel{RESET}"
+        )?;
         if let Some(p) = profile_suffix(profile, reason) {
-            writeln!(out, "  {YELLOW}Engine     :{RESET} {CYAN}{}{RESET}", p.trim_start())?;
+            writeln!(
+                out,
+                "  {YELLOW}Engine     :{RESET} {CYAN}{}{RESET}",
+                p.trim_start()
+            )?;
         }
         writeln!(out, "  {YELLOW}Destination:{RESET} {dest}")?;
         writeln!(out)?;
@@ -97,7 +112,11 @@ pub fn confirm_batch(
         writeln!(out)?;
         for (i, r) in rows.iter().enumerate() {
             let size_str = format_file_size(r.size);
-            let size_col = format!("{}{}", " ".repeat(14usize.saturating_sub(display_width(&size_str))), size_str);
+            let size_col = format!(
+                "{}{}",
+                " ".repeat(14usize.saturating_sub(display_width(&size_str))),
+                size_str
+            );
             writeln!(
                 out,
                 "    {GREEN}[{}]{RESET} {}{CYAN}{}{RESET}{}",
@@ -110,7 +129,11 @@ pub fn confirm_batch(
         writeln!(out)?;
         return confirm_ask(inp, out, &format!("{YELLOW}Continue?{RESET} [Y/n] "));
     }
-    writeln!(out, "ODM will download {total_files} files (total ~{})", format_file_size(total_size))?;
+    writeln!(
+        out,
+        "ODM will download {total_files} files (total ~{})",
+        format_file_size(total_size)
+    )?;
     if conns_per_file <= 1 {
         writeln!(out, "Allocation: 1 connection/file, {parallel_files} files running in parallel (rest queued automatically)")?;
     } else {
@@ -119,7 +142,11 @@ pub fn confirm_batch(
     writeln!(out)?;
     for (i, r) in rows.iter().enumerate() {
         let size_str = format_file_size(r.size);
-        let size_col = format!("{}{}", " ".repeat(14usize.saturating_sub(display_width(&size_str))), size_str);
+        let size_col = format!(
+            "{}{}",
+            " ".repeat(14usize.saturating_sub(display_width(&size_str))),
+            size_str
+        );
         writeln!(
             out,
             "  [{}] {} {}{}",
@@ -144,7 +171,11 @@ pub fn rows_from_plan(
 ) -> Vec<FileRow> {
     let mut out = Vec::with_capacity(plan.parallel.len() + plan.queued.len());
     for a in plan.parallel.iter().chain(plan.queued.iter()) {
-        let p = if show_profiles { profiles.get(&a.url).cloned().unwrap_or_default() } else { String::new() };
+        let p = if show_profiles {
+            profiles.get(&a.url).cloned().unwrap_or_default()
+        } else {
+            String::new()
+        };
         out.push(FileRow {
             name: short_name(&a.url),
             size: sizes.get(&a.url).copied().unwrap_or(-1),
@@ -156,7 +187,10 @@ pub fn rows_from_plan(
 }
 
 fn short_name(u: &str) -> String {
-    u.rsplit_once('/').map(|(_, tail)| tail).unwrap_or(u).to_string()
+    u.rsplit_once('/')
+        .map(|(_, tail)| tail)
+        .unwrap_or(u)
+        .to_string()
 }
 
 fn profile_suffix(profile: &str, reason: &str) -> Option<String> {
@@ -204,7 +238,18 @@ mod tests {
     #[test]
     fn single_prompt_snapshot_shape() {
         let mut out = Vec::new();
-        assert!(confirm_single(&mut answer("\n"), &mut out, "big.iso", "/tmp/big.iso", -1, 1, "", "", false).unwrap());
+        assert!(confirm_single(
+            &mut answer("\n"),
+            &mut out,
+            "big.iso",
+            "/tmp/big.iso",
+            -1,
+            1,
+            "",
+            "",
+            false
+        )
+        .unwrap());
         let text = String::from_utf8(out).unwrap();
         assert!(text.contains("File       : big.iso"));
         assert!(text.contains("Size       : ?"));
@@ -214,7 +259,10 @@ mod tests {
 
     #[test]
     fn profile_suffix_includes_reason() {
-        assert_eq!(profile_suffix("aria2c", "no h2"), Some(" [aria2c — no h2]".into()));
+        assert_eq!(
+            profile_suffix("aria2c", "no h2"),
+            Some(" [aria2c — no h2]".into())
+        );
         assert_eq!(profile_suffix("", "x"), None);
     }
 }

@@ -25,11 +25,13 @@ impl File {
     /// plain grow-as-you-write file for sizeless streams.
     pub fn open_for_write(dir: &str, name: &str, size: i64) -> io::Result<File> {
         if name.is_empty() {
-            return Err(io::Error::new(io::ErrorKind::InvalidInput, "no output filename"));
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                "no output filename",
+            ));
         }
         let dir = if dir.is_empty() { "." } else { dir };
-        std::fs::create_dir_all(dir)
-            .map_err(|e| io::Error::other(format!("mkdir {dir}: {e}")))?;
+        std::fs::create_dir_all(dir).map_err(|e| io::Error::other(format!("mkdir {dir}: {e}")))?;
         let path = Path::new(dir).join(name);
         let mut opts = OpenOptions::new();
         opts.read(true).write(true).create(true);
@@ -41,8 +43,9 @@ impl File {
         if size > 0 {
             // ftruncate-equivalent: reserve the size; sparse on filesystems
             // that support it.
-            f.set_len(size as u64)
-                .map_err(|e| io::Error::other(format!("truncate {} to {size}: {e}", path.display())))?;
+            f.set_len(size as u64).map_err(|e| {
+                io::Error::other(format!("truncate {} to {size}: {e}", path.display()))
+            })?;
         }
         Ok(File { path, f: Some(f) })
     }
@@ -106,7 +109,10 @@ impl File {
             off += n as u64;
             written += n;
             if n == 0 {
-                return Err(io::Error::new(io::ErrorKind::WriteZero, "append made no progress"));
+                return Err(io::Error::new(
+                    io::ErrorKind::WriteZero,
+                    "append made no progress",
+                ));
             }
         }
         Ok(())
@@ -147,11 +153,8 @@ mod tests {
     use super::*;
 
     fn tempdir(name: &str) -> PathBuf {
-        let dir = std::env::temp_dir().join(format!(
-            "odm-storage-test-{}-{}",
-            std::process::id(),
-            name
-        ));
+        let dir =
+            std::env::temp_dir().join(format!("odm-storage-test-{}-{}", std::process::id(), name));
         let _ = std::fs::remove_dir_all(&dir);
         dir
     }
@@ -207,7 +210,9 @@ mod tests {
     #[test]
     fn test_file_concurrent_write_at_no_overlap() {
         let dir = tempdir("concurrent");
-        let mut f = File::open_for_write(dir.to_str().unwrap(), "concurrent.bin", (256 * 32) as i64).unwrap();
+        let mut f =
+            File::open_for_write(dir.to_str().unwrap(), "concurrent.bin", (256 * 32) as i64)
+                .unwrap();
         std::thread::scope(|scope| {
             for i in 0..32usize {
                 let f = &f;
@@ -222,7 +227,11 @@ mod tests {
         f.read_at(&mut got, 0).unwrap();
         for i in 0..32usize {
             for j in 0..256 {
-                assert_eq!(got[i * 256 + j], b'A' + (i % 26) as u8, "chunk {i} byte {j} torn");
+                assert_eq!(
+                    got[i * 256 + j],
+                    b'A' + (i % 26) as u8,
+                    "chunk {i} byte {j} torn"
+                );
             }
         }
         let _ = f.close();

@@ -22,4 +22,4 @@ pub use chunkqueue::{Chunk, ChunkQueue, StaticQueue, WorkQueue};
 pub use engine::{aria_split as AriaSplit, Engine};
 pub use manager::{exit_code, exit_code_from, ExecOptions, Manager};
 pub use smart::{choose_profile as ChooseProfile, ServerCapabilities};
-pub use task::{Ctx, LogFn, ProgressView, Sink, Task, TaskOptions, TaskState, TaskID};
+pub use task::{Ctx, LogFn, ProgressView, Sink, Task, TaskID, TaskOptions, TaskState};

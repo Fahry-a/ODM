@@ -62,7 +62,8 @@ fn start_server(secret: &str) -> (Arc<Server>, CtxGuard) {
     d.start(&ctx);
     let srv = Server::new_with_broadcaster(d, secret, bc);
     let srv2 = srv.clone();
-    srv.daemon().on_complete(Arc::new(move |v| srv2.on_task_complete(v)));
+    srv.daemon()
+        .on_complete(Arc::new(move |v| srv2.on_task_complete(v)));
     (srv.clone(), CtxGuard { srv, _ctx: ctx })
 }
 
@@ -92,7 +93,10 @@ async fn wait_subscribers(srv: &Server, n: usize) {
     while srv.broadcaster().subscriber_count() < n && Instant::now() < deadline {
         tokio::time::sleep(Duration::from_millis(5)).await;
     }
-    assert!(srv.broadcaster().subscriber_count() >= n, "subscriber never registered on /ws (want {n})");
+    assert!(
+        srv.broadcaster().subscriber_count() >= n,
+        "subscriber never registered on /ws (want {n})"
+    );
 }
 
 async fn wait_dead(srv: &Server, secs: u64) -> bool {
@@ -124,7 +128,10 @@ async fn get_version_and_unknown_method_over_http() {
     let (base, _h) = spawn_http(srv).await;
     let r = rpc(&base, "odm.getVersion", json!([]), 1).await;
     assert!(r["result"]["version"].as_str().unwrap().starts_with("odm/"));
-    assert!(!r["result"]["enabledFeatures"].as_array().unwrap().is_empty());
+    assert!(!r["result"]["enabledFeatures"]
+        .as_array()
+        .unwrap()
+        .is_empty());
     let r = rpc(&base, "odm.bogus", json!([]), 2).await;
     assert_eq!(r["error"]["code"], json!(CODE_METHOD_NOT_FOUND));
     let r = rpc(&base, "odm.getGlobalStat", json!([]), 3).await;
@@ -138,14 +145,23 @@ async fn get_version_advertises_tls_like_go() {
     let (base, _h) = spawn_http(srv).await;
     let r = rpc(&base, "odm.getVersion", json!([]), 1).await;
     let features = r["result"]["enabledFeatures"].as_array().unwrap();
-    assert!(features.iter().any(|f| f == "TLS"), "TLS missing from feature list: {features:?}");
+    assert!(
+        features.iter().any(|f| f == "TLS"),
+        "TLS missing from feature list: {features:?}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn add_uri_appears_in_tell_lists() {
     let (srv, _ctx) = start_server("");
     let (base, _h) = spawn_http(srv).await;
-    let r = rpc(&base, "odm.addUri", json!(["http://example.invalid/file.bin", 2]), 1).await;
+    let r = rpc(
+        &base,
+        "odm.addUri",
+        json!(["http://example.invalid/file.bin", 2]),
+        1,
+    )
+    .await;
     assert!(r.get("error").is_none(), "addUri error: {r}");
     let gid = r["result"].as_str().unwrap().to_string();
     assert!(!gid.is_empty());
@@ -165,18 +181,36 @@ async fn add_uri_appears_in_tell_lists() {
         }
         tokio::time::sleep(Duration::from_millis(20)).await;
     }
-    assert!(found, "added task never appeared in tellActive/tellWaiting/tellStopped");
+    assert!(
+        found,
+        "added task never appeared in tellActive/tellWaiting/tellStopped"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
 async fn change_option_rejects_zero_and_negative_connections() {
     let (srv, _ctx) = start_server("");
     let (base, _h) = spawn_http(srv).await;
-    let r = rpc(&base, "odm.addUri", json!(["http://example.invalid/file.bin", 2]), 1).await;
+    let r = rpc(
+        &base,
+        "odm.addUri",
+        json!(["http://example.invalid/file.bin", 2]),
+        1,
+    )
+    .await;
     let gid = r["result"].as_str().unwrap();
     for nc in [0, -3] {
-        let r = rpc(&base, "odm.changeOption", json!([gid, {"connections": nc}]), 2).await;
-        assert!(r.get("error").is_some(), "connections={nc} must be rejected: {r}");
+        let r = rpc(
+            &base,
+            "odm.changeOption",
+            json!([gid, {"connections": nc}]),
+            2,
+        )
+        .await;
+        assert!(
+            r.get("error").is_some(),
+            "connections={nc} must be rejected: {r}"
+        );
     }
 }
 
@@ -186,7 +220,10 @@ async fn shutdown_responds_then_stops_and_is_auth_gated() {
     let (base, _h) = spawn_http(srv.clone()).await;
     let r = rpc(&base, "odm.shutdown", json!([]), 1).await;
     assert_eq!(r["result"], json!("OK"));
-    assert!(wait_dead(&srv, 3).await, "daemon did not stop after odm.shutdown");
+    assert!(
+        wait_dead(&srv, 3).await,
+        "daemon did not stop after odm.shutdown"
+    );
 
     // With a secret, an unauthenticated shutdown must be rejected AND the
     // daemon must stay alive.
@@ -194,9 +231,15 @@ async fn shutdown_responds_then_stops_and_is_auth_gated() {
     let (base2, _h2) = spawn_http(srv2.clone()).await;
     let r = rpc(&base2, "odm.shutdown", json!([]), 1).await;
     assert_eq!(r["error"]["code"], json!(CODE_AUTH_ERROR));
-    assert!(!wait_dead(&srv2, 0).await, "daemon stopped despite unauthenticated shutdown");
+    assert!(
+        !wait_dead(&srv2, 0).await,
+        "daemon stopped despite unauthenticated shutdown"
+    );
     tokio::time::sleep(Duration::from_millis(300)).await;
-    assert!(!srv2.daemon().dead(), "daemon stopped despite unauthenticated shutdown");
+    assert!(
+        !srv2.daemon().dead(),
+        "daemon stopped despite unauthenticated shutdown"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -206,8 +249,17 @@ async fn add_uri_rejected_after_shutdown() {
     let r = rpc(&base, "odm.shutdown", json!([]), 1).await;
     assert!(r.get("error").is_none());
     assert!(wait_dead(&srv, 3).await);
-    let r = rpc(&base, "odm.addUri", json!(["http://example.invalid/late.bin", 1]), 2).await;
-    assert!(r.get("error").is_some(), "addUri after shutdown must fail: {r}");
+    let r = rpc(
+        &base,
+        "odm.addUri",
+        json!(["http://example.invalid/late.bin", 1]),
+        2,
+    )
+    .await;
+    assert!(
+        r.get("error").is_some(),
+        "addUri after shutdown must fail: {r}"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -218,7 +270,13 @@ async fn ws_dial_event_and_secret() {
     let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
     wait_subscribers(&srv, 1).await;
 
-    let r = rpc(&base, "odm.addUri", json!(["http://example.invalid/ws-event.bin", 1]), 1).await;
+    let r = rpc(
+        &base,
+        "odm.addUri",
+        json!(["http://example.invalid/ws-event.bin", 1]),
+        1,
+    )
+    .await;
     let gid = r["result"].as_str().unwrap().to_string();
 
     let deadline = Instant::now() + Duration::from_secs(5);
@@ -243,9 +301,15 @@ async fn ws_dial_event_and_secret() {
     let (srv2, _ctx2) = start_server("topsecret");
     let (base2, _h2) = spawn_http(srv2).await;
     let ws2 = base2.replacen("http", "ws", 1) + "/ws";
-    assert!(tokio_tungstenite::connect_async(&ws2).await.is_err(), "missing secret must fail");
+    assert!(
+        tokio_tungstenite::connect_async(&ws2).await.is_err(),
+        "missing secret must fail"
+    );
     let ws3 = ws2 + "?secret=topsecret";
-    assert!(tokio_tungstenite::connect_async(&ws3).await.is_ok(), "correct secret must upgrade");
+    assert!(
+        tokio_tungstenite::connect_async(&ws3).await.is_ok(),
+        "correct secret must upgrade"
+    );
 }
 
 /// A terminal snapshot used to exercise `Server::on_task_complete`'s mapping.
@@ -295,8 +359,14 @@ async fn ws_completion_event_from_task_complete() {
             _ => {}
         }
     }
-    assert!(seen.contains("onDownloadComplete"), "missing onDownloadComplete: {seen:?}");
-    assert!(!seen.contains("onDownloadError"), "unexpected onDownloadError: {seen:?}");
+    assert!(
+        seen.contains("onDownloadComplete"),
+        "missing onDownloadComplete: {seen:?}"
+    );
+    assert!(
+        !seen.contains("onDownloadError"),
+        "unexpected onDownloadError: {seen:?}"
+    );
 
     // A non-completed terminal state maps to the error event instead.
     srv.on_task_complete(terminal_view(TaskState::Error));
@@ -315,7 +385,10 @@ async fn ws_completion_event_from_task_complete() {
             _ => {}
         }
     }
-    assert!(errored, "non-completed terminal state must emit onDownloadError");
+    assert!(
+        errored,
+        "non-completed terminal state must emit onDownloadError"
+    );
 }
 
 #[tokio::test(flavor = "multi_thread")]
@@ -335,7 +408,13 @@ async fn ws_error_event_for_failing_task() {
     let ws_url = base.replacen("http", "ws", 1) + "/ws";
     let (mut ws, _) = tokio_tungstenite::connect_async(&ws_url).await.unwrap();
     wait_subscribers(&srv, 1).await;
-    let r = rpc(&base, "odm.addUri", json!([format!("http://{addr}/file.bin"), 1]), 1).await;
+    let r = rpc(
+        &base,
+        "odm.addUri",
+        json!([format!("http://{addr}/file.bin"), 1]),
+        1,
+    )
+    .await;
     assert!(r.get("error").is_none());
 
     let mut seen = std::collections::HashSet::new();
@@ -353,6 +432,12 @@ async fn ws_error_event_for_failing_task() {
             _ => {}
         }
     }
-    assert!(seen.contains("onDownloadStart"), "missing onDownloadStart: {seen:?}");
-    assert!(seen.contains("onDownloadError"), "missing onDownloadError: {seen:?}");
+    assert!(
+        seen.contains("onDownloadStart"),
+        "missing onDownloadStart: {seen:?}"
+    );
+    assert!(
+        seen.contains("onDownloadError"),
+        "missing onDownloadError: {seen:?}"
+    );
 }

@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use tokio::sync::Notify;
 
-use crate::task::{Task, Ctx};
+use crate::task::{Ctx, Task};
 
 impl Task {
     /// `set_task_rate` — replaces the per-task limiter from a rate spec
