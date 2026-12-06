@@ -44,9 +44,14 @@ impl Task {
         // skipped there. The RPC daemon path leaves it nil and probes here.
         // Guards are dropped before any .await (the future must be Send).
         let mut pr = self.probe.lock().unwrap().clone();
+        let if_modified_since = self.options().if_modified_since;
         if pr.is_none() {
             self.logf("info", format!("probing {}", self.url));
-            let pr2 = match self.client.probe(&self.url).await {
+            let pr2 = match self
+                .client
+                .probe_with_options(&self.url, if_modified_since)
+                .await
+            {
                 Ok(pr) => pr,
                 Err(e) => {
                     self.set_state(TaskState::Error);
@@ -58,6 +63,32 @@ impl Task {
             pr = Some(pr2);
         }
         let mut pr = pr.unwrap();
+        if pr.not_modified {
+            self.set_state(TaskState::Completed);
+            self.emit_final(progress_sink.clone());
+            return Ok(());
+        }
+
+        let expected_size = self.options().expected_size;
+        let max_size = self.options().max_size;
+        let size_error = if max_size > 0 && pr.total_size > max_size {
+            Some(format!(
+                "remote size {} exceeds maximum {max_size}",
+                pr.total_size
+            ))
+        } else if expected_size > 0 && pr.total_size >= 0 && pr.total_size != expected_size {
+            Some(format!(
+                "remote size {} does not match expected {expected_size}",
+                pr.total_size
+            ))
+        } else {
+            None
+        };
+        if let Some(msg) = size_error {
+            self.set_state(TaskState::Error);
+            self.emit_final(progress_sink.clone());
+            return Err(crate::task::status_err(msg, 413));
+        }
 
         // --checksum-url: pull the digest from the sidecar before any byte of
         // the payload moves. A fetch or parse failure fails the task.
@@ -140,6 +171,9 @@ impl Task {
         // Collision policy — applies only when this run is NOT resuming.
         let resumable = {
             self.options().continue_
+                && std::fs::metadata(self.out_path.lock().unwrap().as_str())
+                    .map(|m| m.is_file())
+                    .unwrap_or(false)
                 && storage::load_control(&self.out_path.lock().unwrap()).is_ok()
         };
         if !resumable {
@@ -338,8 +372,14 @@ impl Task {
             }
         }
 
-        let disk =
-            storage::File::open_for_write(&dir, &out_name, pr.total_size).map_err(Error::from)?;
+        let disk = storage::File::open_for_write_policy(
+            &dir,
+            &out_name,
+            pr.total_size,
+            !self.options().no_preallocate,
+            already_done == 0,
+        )
+        .map_err(Error::from)?;
         *self.out_path.lock().unwrap() = Path::new(&dir)
             .join(&out_name)
             .to_string_lossy()
@@ -428,28 +468,16 @@ impl Task {
             for (ei, eng) in engines.iter().enumerate() {
                 let n = region_conns[ei];
                 for _ in 0..n {
-                    let me = self.clone();
-                    let eng2 = eng.clone();
-                    let ctx2 = ctx.clone();
-                    let h = tokio::spawn(async move { me.worker(ctx2, eng2).await });
-                    self.worker_wg.lock().unwrap().push(h);
+                    self.spawn_worker(ctx.clone(), eng.clone());
                 }
             }
         } else {
             let engine = self.current_engine();
             for _ in 0..worker_count {
-                let me = self.clone();
-                let engine2 = engine.clone();
-                let ctx2 = ctx.clone();
-                let h = tokio::spawn(async move { me.worker(ctx2, engine2).await });
-                self.worker_wg.lock().unwrap().push(h);
+                self.spawn_worker(ctx.clone(), engine.clone());
             }
         }
-        let handles = self.worker_wg.lock().unwrap().drain(..).collect::<Vec<_>>();
-        for h in handles {
-            let _ = h.await;
-        }
-        *self.adjust_done.lock().unwrap() = true;
+        self.wait_workers().await;
 
         if ctx.is_cancelled() {
             self.set_state(TaskState::Paused);
@@ -467,6 +495,16 @@ impl Task {
             return Err(Error::msg(format!(
                 "task failed: {e} chunk errors, {b}/{t} bytes"
             )));
+        }
+        if expected_size > 0 && self.bytes_done.load(Ordering::SeqCst) != expected_size {
+            let got = self.bytes_done.load(Ordering::SeqCst);
+            self.set_state(TaskState::Error);
+            self.persist_control();
+            self.emit_final(progress_sink.clone());
+            return Err(crate::task::status_err(
+                format!("downloaded size {got} does not match expected {expected_size}"),
+                417,
+            ));
         }
         self.set_state(TaskState::Completed);
         if let Err(e) = self.verify_checksum() {
@@ -601,5 +639,64 @@ mod tests {
             "expected renamed output file.1.bin"
         );
         assert_eq!(std::fs::read(&original).unwrap(), b"original");
+    }
+
+    #[tokio::test]
+    async fn oversized_probe_fails_before_creating_output() {
+        let dir = test_dir("oversized");
+        let dest = dir.join("db.part");
+        let t = Task::new(
+            "odm-size".into(),
+            "http://127.0.0.1:1/db",
+            TaskOptions {
+                dir: dir.to_str().unwrap().into(),
+                output_name: "db.part".into(),
+                max_size: 4,
+                ..Default::default()
+            },
+            client(),
+            limiter(),
+            None,
+        );
+        *t.probe.lock().unwrap() = Some(transport::ProbeResult {
+            final_url: "http://127.0.0.1:1/db".into(),
+            filename: "db.part".into(),
+            total_size: 5,
+            ..Default::default()
+        });
+
+        let err = t.start(&Ctx::new(), 0, None).await.unwrap_err();
+        assert!(err.permanent, "size violation must not retry: {err:?}");
+        assert_eq!(t.state(), TaskState::Error);
+        assert!(!dest.exists(), "limit must be checked before file creation");
+    }
+
+    #[tokio::test]
+    async fn not_modified_probe_does_not_touch_output() {
+        let dir = test_dir("not-modified");
+        let t = Task::new(
+            "odm-304".into(),
+            "http://127.0.0.1:1/db",
+            TaskOptions {
+                dir: dir.to_str().unwrap().into(),
+                output_name: "db.part".into(),
+                if_modified_since: 123,
+                ..Default::default()
+            },
+            client(),
+            limiter(),
+            None,
+        );
+        *t.probe.lock().unwrap() = Some(transport::ProbeResult {
+            final_url: "http://127.0.0.1:1/db".into(),
+            filename: "db.part".into(),
+            status_code: 304,
+            not_modified: true,
+            ..Default::default()
+        });
+
+        t.start(&Ctx::new(), 0, None).await.unwrap();
+        assert_eq!(t.state(), TaskState::Completed);
+        assert!(!dir.join("db.part").exists());
     }
 }

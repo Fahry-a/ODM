@@ -20,7 +20,7 @@
 use std::error::Error;
 use std::fmt;
 use std::path::Path;
-use std::time::Duration;
+use std::time::{Duration, UNIX_EPOCH};
 
 use reqwest::redirect::Policy as RedirectPolicy;
 use reqwest::{Client as HttpClient, Proxy, Response, Url, Version};
@@ -36,6 +36,8 @@ pub struct ProbeResult {
     pub filename: String,     // derived from URL/Content-Disposition (caller may refine)
     pub status_code: u16,     // last response status used for the size decision
     pub single_stream: bool,  // true → degrade to one plain sequential GET
+    pub not_modified: bool,   // conditional request answered 304
+    pub last_modified: i64,   // Last-Modified as UNIX seconds; -1 if absent
 }
 
 /// `ClientConfig` maps the handful of options that govern HTTP behaviour.
@@ -49,6 +51,7 @@ pub struct ClientConfig {
     pub max_redirect: i32,
     pub timeout: Duration, // per-request dial+headers timeout; zero = default
     pub http2: bool,       // true → allow HTTP/2 negotiation (reqwest default)
+    pub disable_timeout: bool,
 }
 
 impl Default for ClientConfig {
@@ -63,6 +66,7 @@ impl Default for ClientConfig {
             max_redirect: 0,
             timeout: Duration::ZERO,
             http2: false,
+            disable_timeout: false,
         }
     }
 }
@@ -101,9 +105,11 @@ pub fn new_client(mut cfg: ClientConfig) -> Result<Client, String> {
     });
 
     let mut builder = HttpClient::builder()
-        .connect_timeout(cfg.timeout)
         .danger_accept_invalid_certs(!cfg.check_certificate)
         .redirect(policy);
+    if !cfg.disable_timeout {
+        builder = builder.connect_timeout(cfg.timeout);
+    }
     // With reqwest's `http2` feature, h2 is negotiated by default. Go's
     // primary client is h1-only, so pin it back when `http2` is false;
     // otherwise the profile matrix never sees an h2 server.
@@ -227,17 +233,32 @@ impl Client {
     /// `new_client` builds an HTTP client honouring max_redirect,
     /// check_certificate and proxy.
     pub async fn probe(&self, raw_url: &str) -> Result<ProbeResult, String> {
+        self.probe_with_options(raw_url, 0).await
+    }
+
+    pub async fn probe_with_options(
+        &self,
+        raw_url: &str,
+        if_modified_since: i64,
+    ) -> Result<ProbeResult, String> {
         let mut pr = ProbeResult {
             final_url: raw_url.to_string(),
             total_size: -1,
+            last_modified: -1,
             ..Default::default()
         };
 
         // Step 1: HEAD. Many servers block it or misreport — fall through on
         // any non-2xx (or transport error) to step 2.
-        if let Ok(r) = self.do_head(raw_url).await {
+        if let Ok(r) = self.do_head(raw_url, if_modified_since).await {
             pr.final_url = r.url().to_string();
             pr.status_code = r.status().as_u16();
+            pr.last_modified = response_mtime(&r);
+            pr.not_modified = pr.status_code == 304;
+            if pr.not_modified {
+                skip_body(r).await;
+                return Ok(pr);
+            }
             pr.etag = r
                 .headers()
                 .get("ETag")
@@ -289,13 +310,13 @@ impl Client {
         // Step 2: GET with Range: bytes=0-0. A 206 → ranges supported, total
         // from Content-Range. A 200 → no range support (but we may still
         // learn the size from Content-Length): single-stream fallback.
-        let r = match self.do_range_probe(raw_url).await {
+        let r = match self.do_range_probe(raw_url, if_modified_since).await {
             Ok(r) => r,
             Err(e) => {
                 // Could be a server that refuses ranged GET entirely; try a
                 // plain GET for size only as a last resort before declaring
                 // sizeless single-stream.
-                if let Ok(pr2) = self.do_plain_size_probe(raw_url).await {
+                if let Ok(pr2) = self.do_plain_size_probe(raw_url, if_modified_since).await {
                     merge_size(&mut pr, &pr2);
                     pr.single_stream = true;
                     return Ok(pr);
@@ -305,6 +326,7 @@ impl Client {
         };
         pr.final_url = r.url().to_string();
         pr.status_code = r.status().as_u16();
+        pr.last_modified = response_mtime(&r);
         pr.etag = r
             .headers()
             .get("ETag")
@@ -321,6 +343,11 @@ impl Client {
         }
 
         match r.status().as_u16() {
+            304 => {
+                pr.not_modified = true;
+                skip_body(r).await;
+                return Ok(pr);
+            }
             206 => {
                 pr.supports_range = true;
                 pr.accept_ranges = true;
@@ -457,33 +484,44 @@ impl Client {
         text
     }
 
-    async fn do_head(&self, raw_url: &str) -> Result<Response, String> {
+    async fn do_head(&self, raw_url: &str, if_modified_since: i64) -> Result<Response, String> {
         Self::validate_url(raw_url)?;
         let mut rb = self.client.head(raw_url);
         for (k, v) in self.base_hdr.iter() {
             rb = rb.header(k.as_str(), v.as_str());
         }
+        rb = with_if_modified_since(rb, if_modified_since);
         rb.send().await.map_err(|e| Self::go_send_error(raw_url, e))
     }
 
-    async fn do_range_probe(&self, raw_url: &str) -> Result<Response, String> {
+    async fn do_range_probe(
+        &self,
+        raw_url: &str,
+        if_modified_since: i64,
+    ) -> Result<Response, String> {
         Self::validate_url(raw_url)?;
         let mut rb = self.client.get(raw_url).header("Range", "bytes=0-0");
         for (k, v) in self.base_hdr.iter() {
             rb = rb.header(k.as_str(), v.as_str());
         }
+        rb = with_if_modified_since(rb, if_modified_since);
         rb.send().await.map_err(|e| Self::go_send_error(raw_url, e))
     }
 
     /// Fires an ordinary GET solely to learn Content-Length. Used only when
     /// HEAD *and* ranged GET both fail (e.g. server 403s ranged requests but
     /// serves the whole file).
-    async fn do_plain_size_probe(&self, raw_url: &str) -> Result<ProbeResult, String> {
+    async fn do_plain_size_probe(
+        &self,
+        raw_url: &str,
+        if_modified_since: i64,
+    ) -> Result<ProbeResult, String> {
         Self::validate_url(raw_url)?;
         let mut rb = self.client.get(raw_url);
         for (k, v) in self.base_hdr.iter() {
             rb = rb.header(k.as_str(), v.as_str());
         }
+        rb = with_if_modified_since(rb, if_modified_since);
         let r = rb
             .send()
             .await
@@ -491,8 +529,14 @@ impl Client {
         let mut pr = ProbeResult {
             final_url: r.url().to_string(),
             status_code: r.status().as_u16(),
+            last_modified: response_mtime(&r),
+            not_modified: r.status().as_u16() == 304,
             ..Default::default()
         };
+        if pr.not_modified {
+            skip_body(r).await;
+            return Ok(pr);
+        }
         if pr.status_code >= 200 && pr.status_code < 300 {
             if let Some(cl) = r
                 .headers()
@@ -512,12 +556,36 @@ impl Client {
     }
 }
 
+fn with_if_modified_since(
+    mut rb: reqwest::RequestBuilder,
+    if_modified_since: i64,
+) -> reqwest::RequestBuilder {
+    if if_modified_since > 0 {
+        let when = UNIX_EPOCH + Duration::from_secs(if_modified_since as u64);
+        rb = rb.header("If-Modified-Since", httpdate::fmt_http_date(when));
+    }
+    rb
+}
+
+fn response_mtime(response: &Response) -> i64 {
+    response
+        .headers()
+        .get("Last-Modified")
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| httpdate::parse_http_date(value).ok())
+        .and_then(|time| time.duration_since(UNIX_EPOCH).ok())
+        .map(|duration| duration.as_secs() as i64)
+        .unwrap_or(-1)
+}
+
 fn merge_size(dst: &mut ProbeResult, src: &ProbeResult) {
     if dst.total_size < 0 && src.total_size > 0 {
         dst.total_size = src.total_size;
     }
     dst.final_url = src.final_url.clone();
     dst.status_code = src.status_code;
+    dst.last_modified = src.last_modified;
+    dst.not_modified = src.not_modified;
 }
 
 /// `skip_body` drains at most 1 KiB, like Go's `io.CopyN(io.Discard, ..., 1024)`.

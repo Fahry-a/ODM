@@ -45,11 +45,12 @@ impl Task {
     /// caller already set the state.
     pub fn finish(&self) -> Result<(), String> {
         if let Some(disk) = self.disk.lock().unwrap().as_ref() {
-            let _ = disk.sync();
+            disk.sync().map_err(|e| format!("sync download: {e}"))?;
         }
         // On success the control file is removed.
         if self.state() == crate::task::TaskState::Completed {
-            let _ = storage::remove_control(&self.output_path());
+            storage::remove_control(&self.output_path())
+                .map_err(|e| format!("remove resume control: {e}"))?;
         } else {
             // Persist what we have so a later --continue can resume.
             self.persist_control();
@@ -118,6 +119,9 @@ impl Task {
     /// `persist_control` — records completed chunk offsets + per-chunk
     /// SHA-256 hashes for resume. Mutex-guarded (Go: t.mu).
     pub fn persist_control(&self) {
+        if !self.options().continue_ {
+            return;
+        }
         let Some(pr) = self.probe.lock().unwrap().as_ref().cloned() else {
             return;
         };

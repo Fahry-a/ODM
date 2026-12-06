@@ -229,7 +229,22 @@ impl Scheduler {
         //    waits on a separate path — not a bare wg.wait() — so the run
         //    loop can keep servicing compl while tasks wind down.
         let wg = self.wg.clone();
-        let mut done = tokio::task::spawn_blocking(move || wg.wait());
+        let me = Arc::downgrade(self);
+        // A queued task is admitted (wg.Add) after a completion, so the
+        // WaitGroup can briefly hit zero while that task is still starting.
+        // Only treat it as done when the scheduler has no work left either.
+        let mut done = tokio::task::spawn_blocking(move || loop {
+            wg.wait();
+            match me.upgrade() {
+                None => return,
+                Some(s) => {
+                    let mu = s.mu.lock().unwrap();
+                    if mu.live.is_empty() && mu.queued.is_empty() {
+                        return;
+                    }
+                }
+            }
+        });
         let mut compl_rx = self
             .compl_rx
             .lock()
@@ -246,6 +261,7 @@ impl Scheduler {
                     // the last report waits). Keep the tally complete.
                     while let Ok(st) = compl_rx.try_recv() {
                         self.handle_complete(&st);
+                        self.admit_next(ctx);
                     }
                     return (self.succeeded.load(Ordering::SeqCst), self.failed.load(Ordering::SeqCst));
                 }
@@ -347,7 +363,8 @@ impl Scheduler {
         let sink: Option<Sink> = Some(Arc::new(move |_v: ProgressView| me.emit()));
         let ctx2 = ctx.clone();
         tokio::spawn(async move {
-            let _ = task.start(&ctx2, conns, sink).await;
+            let result = task.start(&ctx2, conns, sink).await;
+            task.record_terminal_result(result);
             let _ = tx.send(st);
             wg.done();
         });
@@ -598,6 +615,34 @@ mod tests {
             );
             assert_eq!(completed.load(Ordering::SeqCst), 2, "completion events");
         }
+    }
+
+    #[tokio::test]
+    async fn run_preserves_terminal_error_for_completion_consumer() {
+        let task = Task::new(
+            "odm-error".into(),
+            "http://example.invalid/file",
+            download::task::TaskOptions::default(),
+            Arc::new(transport::new_client(transport::ClientConfig::default()).unwrap()),
+            Arc::new(ratelimit::Limiter::default()),
+            None,
+        );
+        let expected = task.clone();
+        let maker: TaskMaker = Arc::new(move |_url, _idx| Ok((task.clone(), 1)));
+        let sch = Scheduler::new_scheduler(
+            Plan {
+                parallel: vec![Allocation {
+                    url: "http://example.invalid/file".into(),
+                    connections: 1,
+                    supports_range: true,
+                }],
+                ..Default::default()
+            },
+            maker,
+            None,
+        );
+        let _ = sch.run(&Ctx::new()).await;
+        assert!(expected.terminal_error().is_some());
     }
 
     // admission_test.go — TestEnqueue_RejectsAfterShutdown.

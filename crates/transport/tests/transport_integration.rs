@@ -221,6 +221,30 @@ fn atoi(s: &str) -> i64 {
 // --- tests ---
 
 #[tokio::test]
+async fn test_probe_conditional_not_modified() {
+    let ln = TcpListener::bind("127.0.0.1:0").unwrap();
+    let url = format!("http://{}/", ln.local_addr().unwrap());
+    let seen = Arc::new(Mutex::new(String::new()));
+    let seen_server = seen.clone();
+    std::thread::spawn(move || {
+        if let Ok(mut s) = ln.incoming().next().unwrap() {
+            let head = read_headers(&mut s);
+            *seen_server.lock().unwrap() = header_of(&head, "If-Modified-Since");
+            let _ = s.write_all(
+                b"HTTP/1.1 304 Not Modified\r\nConnection: close\r\nLast-Modified: Wed, 21 Oct 2015 07:28:00 GMT\r\nContent-Length: 0\r\n\r\n",
+            );
+        }
+    });
+
+    let c = new_client(ClientConfig::default()).unwrap();
+    let pr = c.probe_with_options(&url, 1_445_412_480).await.unwrap();
+    assert!(pr.not_modified, "304 must be preserved: {pr:?}");
+    assert_eq!(pr.status_code, 304);
+    assert_eq!(pr.last_modified, 1_445_412_480);
+    assert_eq!(*seen.lock().unwrap(), "Wed, 21 Oct 2015 07:28:00 GMT");
+}
+
+#[tokio::test]
 async fn test_probe_head_accepts_ranges() {
     let url = serve_range(&vec![0u8; 1000], false);
     let c = new_client(ClientConfig {

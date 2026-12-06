@@ -39,6 +39,7 @@ pub struct ExecOptions {
     pub min_split_size: i64,
     pub max_conn_per_server: i32,
     pub collision: String,
+    pub disable_timeout: bool,
 }
 
 /// `Manager` glues transport + tasks + scheduler together for the CLI path
@@ -73,6 +74,7 @@ impl Manager {
             proxy: opts.proxy.clone(),
             check_certificate: opts.check_cert,
             timeout: opts.timeout,
+            disable_timeout: opts.disable_timeout,
             max_redirect: opts.max_redirect,
             ..Default::default()
         })?;
@@ -86,6 +88,7 @@ impl Manager {
                 proxy: opts.proxy.clone(),
                 check_certificate: opts.check_cert,
                 timeout: opts.timeout,
+                disable_timeout: opts.disable_timeout,
                 max_redirect: opts.max_redirect,
                 ..Default::default()
             };
@@ -161,6 +164,8 @@ impl Manager {
                 min_split_size: self.opts.min_split_size,
                 max_conn_per_server: self.opts.max_conn_per_server,
                 collision: self.opts.collision.clone(),
+                disable_timeout: self.opts.disable_timeout,
+                ..Default::default()
             },
             self.client.clone(),
             self.lim.clone(),

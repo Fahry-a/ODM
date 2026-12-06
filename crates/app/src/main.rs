@@ -647,6 +647,7 @@ fn build_exec_options(o: &config::Options) -> Result<ExecOptions, AppErr> {
         min_split_size: min_split,
         max_conn_per_server: o.max_conn_per_server as i32,
         collision: collision.to_string(),
+        disable_timeout: false,
     })
 }
 

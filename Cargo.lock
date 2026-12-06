@@ -2287,6 +2287,7 @@ dependencies = [
 name = "transport"
 version = "0.1.0"
 dependencies = [
+ "httpdate",
  "reqwest",
  "rustls-native-certs",
  "tokio",

@@ -24,6 +24,16 @@ impl File {
     /// at any offset without the file growing mid-write. size<0 keeps it as a
     /// plain grow-as-you-write file for sizeless streams.
     pub fn open_for_write(dir: &str, name: &str, size: i64) -> io::Result<File> {
+        Self::open_for_write_policy(dir, name, size, true, false)
+    }
+
+    pub fn open_for_write_policy(
+        dir: &str,
+        name: &str,
+        size: i64,
+        preallocate: bool,
+        truncate: bool,
+    ) -> io::Result<File> {
         if name.is_empty() {
             return Err(io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -34,20 +44,27 @@ impl File {
         std::fs::create_dir_all(dir).map_err(|e| io::Error::other(format!("mkdir {dir}: {e}")))?;
         let path = Path::new(dir).join(name);
         let mut opts = OpenOptions::new();
-        opts.read(true).write(true).create(true);
+        opts.read(true).write(true).create(true).truncate(truncate);
         #[cfg(unix)]
         opts.mode(0o644);
         let f = opts
             .open(&path)
             .map_err(|e| io::Error::other(format!("open {}: {e}", path.display())))?;
-        if size > 0 {
-            // ftruncate-equivalent: reserve the size; sparse on filesystems
-            // that support it.
+        if preallocate && size > 0 {
             f.set_len(size as u64).map_err(|e| {
                 io::Error::other(format!("truncate {} to {size}: {e}", path.display()))
             })?;
         }
         Ok(File { path, f: Some(f) })
+    }
+
+    pub fn truncate(&self, size: i64) -> io::Result<()> {
+        let size = u64::try_from(size)
+            .map_err(|_| io::Error::new(io::ErrorKind::InvalidInput, "negative file size"))?;
+        match &self.f {
+            Some(f) => f.set_len(size),
+            None => Err(io::Error::new(io::ErrorKind::NotConnected, "file closed")),
+        }
     }
 
     /// Writes b at the given offset. Safe for concurrent use ONLY when
@@ -178,6 +195,21 @@ mod tests {
         let info = std::fs::metadata(dir.join("stream.dat")).unwrap();
         assert_eq!(info.len(), 5);
         let _ = f.close();
+    }
+
+    #[test]
+    fn test_open_for_write_policy_avoids_preallocation_and_truncates_stale_data() {
+        let dir = tempdir("policy");
+        std::fs::create_dir_all(&dir).unwrap();
+        let path = dir.join("shared.part");
+        std::fs::write(&path, b"stale trailing bytes").unwrap();
+
+        let f =
+            File::open_for_write_policy(dir.to_str().unwrap(), "shared.part", 1024, false, true)
+                .unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 0);
+        f.write_at(b"new", 0).unwrap();
+        assert_eq!(std::fs::metadata(&path).unwrap().len(), 3);
     }
 
     #[test]

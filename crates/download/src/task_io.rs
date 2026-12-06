@@ -28,6 +28,16 @@ fn hex_encode(h: FastSha256) -> String {
     h.finalize().iter().map(|b| format!("{b:02x}")).collect()
 }
 
+struct ChunkTimer(Option<tokio::task::JoinHandle<()>>);
+
+impl ChunkTimer {
+    fn abort(&self) {
+        if let Some(handle) = &self.0 {
+            handle.abort();
+        }
+    }
+}
+
 impl Task {
     /// `worker` pulls chunks from the given engine's queue and downloads
     /// them with retry on transient failures.
@@ -121,22 +131,29 @@ impl Task {
     /// `chunk_timeout_ctx` — spawn a canceller (Go: context.WithTimeout).
     /// Derives a CHILD ctx: on timeout we cancel only this chunk. Cancelling
     /// the shared task ctx here would kill every worker (one slow chunk).
-    fn chunk_timeout_ctx(&self, ctx: &Ctx) -> (Ctx, tokio::task::JoinHandle<()>) {
-        let tmo = self.opts.lock().unwrap().timeout;
+    fn chunk_timeout_ctx(&self, ctx: &Ctx) -> (Ctx, ChunkTimer) {
+        let opts = self.options();
+        let tmo = opts.timeout;
+        let disabled = opts.disable_timeout;
+        drop(opts);
         let tmo = if tmo.is_zero() {
             Duration::from_secs(300)
         } else {
             tmo * 10
         };
         let child = Ctx::with_parent(ctx);
-        let h = tokio::spawn({
-            let c = child.clone();
-            async move {
-                tokio::time::sleep(tmo).await;
-                c.cancel();
-            }
-        });
-        (child, h)
+        let timer = if disabled {
+            ChunkTimer(None)
+        } else {
+            ChunkTimer(Some(tokio::spawn({
+                let c = child.clone();
+                async move {
+                    tokio::time::sleep(tmo).await;
+                    c.cancel();
+                }
+            })))
+        };
+        (child, timer)
     }
 
     /// `download_chunk` — fetch + write one chunk with per-attempt retry.
@@ -545,6 +562,7 @@ impl Task {
         // Cache it and acquire at the 64 KiB flush instead.
         let lim_off = self.lim.unlimited();
         let tl_off = tl.as_ref().map(|l| l.unlimited()).unwrap_or(true);
+        let max_size = self.options().max_size;
         const WRITE_BUF: usize = 64 * 1024; // Go's copyChunkFrom copy buffer
         let mut buf: Vec<u8> = Vec::with_capacity(WRITE_BUF);
 
@@ -552,6 +570,13 @@ impl Task {
             () => {{
                 if !buf.is_empty() {
                     let n = buf.len() as i64;
+                    let end = eng.abs_start(c.start) + *off + n;
+                    if max_size > 0 && end > max_size {
+                        return Err(status_err(
+                            format!("download exceeds maximum size {max_size}"),
+                            413,
+                        ));
+                    }
                     if let Some(d) = disk.as_ref() {
                         d.write_at(&buf, eng.abs_start(c.start) + *off)
                             .map_err(|e| Error::msg(format!("write: {e}")))?;

@@ -109,6 +109,11 @@ pub struct TaskOptions {
     pub collision: String, // ""|"rename"|"skip"
     pub checksum_url: String,
     pub mirrors: Vec<String>,
+    pub expected_size: i64,
+    pub max_size: i64,
+    pub if_modified_since: i64,
+    pub no_preallocate: bool,
+    pub disable_timeout: bool,
 }
 
 /// `rateMeasure` — rolling window of bytes vs time for a stable speed.
@@ -351,12 +356,35 @@ pub struct Task {
     pub(crate) conn_target: AtomicI32,
     pub(crate) base_ctx: Mutex<Option<Ctx>>,
     pub(crate) sink: Mutex<Option<Sink>>,
-    pub(crate) worker_wg: Mutex<Vec<tokio::task::JoinHandle<()>>>,
+
+    /// Live worker count and the "no more spawns" gate. AdjustConns spawns
+    /// workers outside Start's join set, so Start must wait on this count or
+    /// it can report a half-downloaded file as complete.
+    pub(crate) workers: Mutex<WorkerState>,
+    pub(crate) workers_zero: Notify,
 
     pub(crate) mirror_idx: AtomicU64,
     pub(crate) persist_warned: AtomicBool,
 
-    pub(crate) adjust_done: Mutex<bool>,
+    terminal_error: Mutex<Option<Error>>,
+}
+
+#[derive(Default)]
+pub(crate) struct WorkerState {
+    pub live: i32,
+    pub done: bool,
+}
+
+struct WorkerGuard(Arc<Task>);
+
+impl Drop for WorkerGuard {
+    fn drop(&mut self) {
+        let mut st = self.0.workers.lock().unwrap();
+        st.live -= 1;
+        if st.live == 0 {
+            self.0.workers_zero.notify_one();
+        }
+    }
 }
 
 impl Task {
@@ -417,10 +445,11 @@ impl Task {
             conn_target: AtomicI32::new(0),
             base_ctx: Mutex::new(None),
             sink: Mutex::new(None),
-            worker_wg: Mutex::new(Vec::new()),
+            workers: Mutex::new(WorkerState::default()),
+            workers_zero: Notify::new(),
             mirror_idx: AtomicU64::new(0),
             persist_warned: AtomicBool::new(false),
-            adjust_done: Mutex::new(false),
+            terminal_error: Mutex::new(None),
         })
     }
 
@@ -471,6 +500,53 @@ impl Task {
         TaskState::try_from(self.state.load(Ordering::SeqCst)).unwrap_or(TaskState::Queued)
     }
 
+    pub fn record_terminal_result(&self, result: Result<(), Error>) {
+        if let Err(error) = result {
+            if self.state() != TaskState::Paused {
+                self.set_state(TaskState::Error);
+            }
+            self.trim_partial_output();
+            *self.terminal_error.lock().unwrap() = Some(error);
+        }
+    }
+
+    fn trim_partial_output(&self) {
+        if !self.options().no_preallocate {
+            return;
+        }
+        let Some(queue) = self.queue.lock().unwrap().clone() else {
+            return;
+        };
+        let completed = queue.completed_offsets();
+        let chunk_size = self.effective_chunk_size();
+        let total_size = self
+            .probe
+            .lock()
+            .unwrap()
+            .as_ref()
+            .map(|p| p.total_size)
+            .unwrap_or(-1);
+        let mut prefix = 0i64;
+        while completed.contains(&prefix) && (total_size < 0 || prefix < total_size) {
+            prefix += if total_size >= 0 {
+                chunk_size.min(total_size - prefix)
+            } else {
+                chunk_size
+            };
+        }
+        if let Some(disk) = self.disk.lock().unwrap().as_ref() {
+            let _ = disk.truncate(prefix);
+        }
+    }
+
+    pub fn probe_result(&self) -> Option<ProbeResult> {
+        self.probe.lock().unwrap().clone()
+    }
+
+    pub fn terminal_error(&self) -> Option<Error> {
+        self.terminal_error.lock().unwrap().clone()
+    }
+
     pub(crate) fn set_state(&self, s: TaskState) {
         self.state.store(s as i32, Ordering::SeqCst);
     }
@@ -494,10 +570,9 @@ impl Task {
     /// Port of Go `Task.AdjustConns`: target<1 clamps to 1 (the RPC boundary
     /// rejects <1 anyway; Start reports a half-empty file as completed, so one
     /// live worker is always safe). Reduction is graceful — workers self-
-    /// terminate via the drain checks at the top of their loop. Increase
-    /// spawns new workers guarded by `adjust_done` so it can't race a finished
-    /// `start()` — spawns are detached in Rust (no workerWg.Add), so there is
-    /// no Add-after-Wait hazard here.
+    /// terminate via the drain checks at the top of their loop. Spawns are
+    /// counted in `workers`; `start` waits on that count, so a rebalance
+    /// worker that picks up a chunk keeps the task open until it finishes.
     pub fn adjust_conns(
         self: &Arc<Self>,
         target: i32,
@@ -517,17 +592,47 @@ impl Task {
         if target <= old {
             return true;
         }
-        if *self.adjust_done.lock().unwrap() {
-            return false;
-        }
         for _ in old..target {
-            let me = self.clone();
-            let ctx2 = ctx.clone();
-            tokio::spawn(async move {
-                let _ = me.worker(ctx2, me.current_engine()).await;
-            });
+            let eng = self.current_engine();
+            if !self.spawn_worker(ctx.clone(), eng) {
+                return false;
+            }
         }
         true
+    }
+
+    /// `spawn_worker` — count and launch a worker, unless `start` already
+    /// closed the gate. The increment happens under the same lock `start`
+    /// waits on, so a spawn can't slip in after the live count hits zero.
+    pub(crate) fn spawn_worker(self: &Arc<Self>, ctx: Ctx, eng: Engine) -> bool {
+        {
+            let mut st = self.workers.lock().unwrap();
+            if st.done {
+                return false;
+            }
+            st.live += 1;
+        }
+        let me = self.clone();
+        tokio::spawn(async move {
+            let _guard = WorkerGuard(me.clone());
+            me.worker(ctx, eng).await;
+        });
+        true
+    }
+
+    /// `wait_workers` — wait until every worker (including AdjustConns
+    /// spawns) has exited, then refuse further spawns.
+    pub(crate) async fn wait_workers(&self) {
+        loop {
+            {
+                let mut st = self.workers.lock().unwrap();
+                if st.live == 0 {
+                    st.done = true;
+                    return;
+                }
+            }
+            self.workers_zero.notified().await;
+        }
     }
 
     /// `set_h2_client` — attach the HTTP/2 client for the both profile's
@@ -589,14 +694,15 @@ impl Task {
         let mut single = self.single.lock().unwrap();
         if single.is_none() {
             // Go builds the engine from `t.queue` (the layout start built).
-            // An empty placeholder here makes every worker see an empty queue
-            // and report a completed all-zero file.
-            let q = self
-                .queue
-                .lock()
-                .unwrap()
-                .clone()
-                .unwrap_or_else(|| Arc::new(ChunkQueue::new(0, 0)));
+            // A rebalance worker can get here before start() fills the queue;
+            // build a throwaway empty engine then, never cache it.
+            let Some(q) = self.queue.lock().unwrap().clone() else {
+                return Engine::new(
+                    Arc::new(ChunkQueue::new(0, 0)),
+                    self.engine_client(false),
+                    0,
+                );
+            };
             let static_ = q.is_static();
             *single = Some(Engine::new(q, self.engine_client(static_), 0));
         }
@@ -664,6 +770,30 @@ mod tests {
         let c = eng
             .next()
             .expect("engine must expose the chunks from Task::queue");
+        assert_eq!(c.start, 0);
+        assert_eq!(c.end, 511);
+    }
+
+    #[test]
+    fn current_engine_does_not_cache_a_queue_built_before_start() {
+        // A rebalance worker can ask for the engine while start() is still
+        // probing, before the real chunk layout exists. That early empty
+        // engine must not be cached for the real workers.
+        let client = Arc::new(transport::new_client(transport::ClientConfig::default()).unwrap());
+        let t = Task::new(
+            "odm-early".to_string(),
+            "http://example.invalid/f.bin",
+            TaskOptions::default(),
+            client,
+            Arc::new(ratelimit::Limiter::default()),
+            None,
+        );
+        assert!(t.current_engine().next().is_none());
+        *t.queue.lock().unwrap() = Some(Arc::new(ChunkQueue::new(1024, 512)));
+        let eng = t.current_engine();
+        let c = eng
+            .next()
+            .expect("engine must expose the queue built by start()");
         assert_eq!(c.start, 0);
         assert_eq!(c.end, 511);
     }
