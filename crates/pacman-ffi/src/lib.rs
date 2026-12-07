@@ -103,6 +103,7 @@ impl Outcome {
 enum Event {
     Log(String, String),
     Progress(usize, ProgressView),
+    Total(i32),
     Complete(usize, Outcome),
     Done,
 }
@@ -375,6 +376,12 @@ async fn orchestrate(
         let progress_tx = tx.clone();
         let previous = Arc::new(Mutex::new(HashMap::<usize, (i32, i64, i64)>::new()));
         let prog: ProgressCB = Arc::new(move |live, _queued| {
+            let total: i32 = live
+                .iter()
+                .filter(|view| view.state == TaskState::Active || view.state == TaskState::Retrying)
+                .map(|view| view.connections)
+                .sum();
+            let _ = progress_tx.send(Event::Total(total));
             for view in live {
                 if view.state != TaskState::Active && view.state != TaskState::Retrying {
                     continue;
@@ -456,6 +463,12 @@ fn dispatch_event(
                     view.connections,
                     ctx,
                 );
+            }
+        }
+        Event::Total(total) => {
+            if let Some(callback) = progress_cb {
+                let url = c_string("");
+                callback(-1, url.as_ptr(), 0, 0, 0, total, ctx);
             }
         }
         Event::Complete(index, outcome) => {
