@@ -4,7 +4,7 @@ use std::path::Path;
 use std::sync::atomic::Ordering;
 use std::sync::Arc;
 
-use crate::chunkqueue::{ChunkQueue, StaticQueue, WorkQueue};
+use crate::chunkqueue::{ChunkQueue, StaticQueue, WorkQueue, DEFAULT_CHUNK_SIZE};
 use crate::engine::{aria_split, Engine};
 use crate::smart::{choose_profile, ServerCapabilities};
 use crate::task::{
@@ -436,6 +436,14 @@ impl Task {
         if (self.conn_target.load(Ordering::SeqCst) as i32) > conns {
             conns = self.conn_target.load(Ordering::SeqCst);
         }
+        if !is_both && !is_aria && qs > 0 {
+            let chunk_size = if effective < 1 {
+                DEFAULT_CHUNK_SIZE
+            } else {
+                effective
+            };
+            conns = conns_for_chunks(conns, qs - already_done, chunk_size);
+        }
         self.conn_target.store(conns as i32, Ordering::SeqCst);
         if pr.total_size <= 0 && pr.single_stream {
             conns = 1;
@@ -523,6 +531,16 @@ fn engines_first_queue(t: &Arc<Task>) -> Option<Arc<dyn WorkQueue>> {
     t.engines.lock().unwrap().first().map(|e| e.q.clone())
 }
 
+/// No point spawning 40 workers for two chunks; idle workers also inflate the
+/// connection count reported to pacman.
+fn conns_for_chunks(conns: i32, remaining: i64, chunk_size: i64) -> i32 {
+    if conns < 1 || remaining <= 0 || chunk_size < 1 {
+        return conns;
+    }
+    let chunks = remaining / chunk_size + i64::from(remaining % chunk_size != 0);
+    conns.min(chunks as i32).max(1)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -540,6 +558,17 @@ mod tests {
         let _ = std::fs::remove_dir_all(&d);
         std::fs::create_dir_all(&d).unwrap();
         d
+    }
+
+    #[test]
+    fn conns_are_capped_at_remaining_chunk_count() {
+        let mib = 1024 * 1024;
+        assert_eq!(conns_for_chunks(40, 5 * mib, 4 * mib), 2);
+        assert_eq!(conns_for_chunks(40, 4 * mib, 4 * mib), 1);
+        assert_eq!(conns_for_chunks(40, mib, 4 * mib), 1);
+        assert_eq!(conns_for_chunks(2, 5 * mib, 4 * mib), 2);
+        assert_eq!(conns_for_chunks(40, 0, 4 * mib), 40);
+        assert_eq!(conns_for_chunks(40, -1, 4 * mib), 40);
     }
 
     #[tokio::test]
