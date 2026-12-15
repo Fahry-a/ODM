@@ -43,7 +43,11 @@ impl Server {
         secret: impl Into<String>,
         bc: Arc<Broadcaster>,
     ) -> Arc<Server> {
-        Arc::new(Server { daemon, bc, secret: secret.into() })
+        Arc::new(Server {
+            daemon,
+            bc,
+            secret: secret.into(),
+        })
     }
 
     /// `OnTaskComplete` — maps a terminal snapshot onto the matching event.
@@ -54,7 +58,10 @@ impl Server {
             // Any non-completed terminal state (error/cancelled) is an error.
             "onDownloadError"
         };
-        self.bc.broadcast(Event { method: method.to_string(), params: db_snapshot(&v) });
+        self.bc.broadcast(Event {
+            method: method.to_string(),
+            params: db_snapshot(&v),
+        });
     }
 
     pub fn broadcaster(&self) -> Arc<Broadcaster> {
@@ -85,7 +92,8 @@ impl Server {
         }
         match req.params.first() {
             Some(Value::String(first)) => {
-                first.starts_with("token:") && constant_time_eq(&first.as_bytes()[6..], self.secret.as_bytes())
+                first.starts_with("token:")
+                    && constant_time_eq(&first.as_bytes()[6..], self.secret.as_bytes())
             }
             _ => false,
         }
@@ -97,7 +105,10 @@ impl Server {
         if self.secret.is_empty() {
             return true;
         }
-        constant_time_eq(q.get("secret").map(String::as_str).unwrap_or("").as_bytes(), self.secret.as_bytes())
+        constant_time_eq(
+            q.get("secret").map(String::as_str).unwrap_or("").as_bytes(),
+            self.secret.as_bytes(),
+        )
     }
 
     // --- HTTP dispatch -----------------------------------------------------
@@ -120,8 +131,12 @@ impl Server {
         let body = match to_bytes(req.into_body(), BODY_LIMIT).await {
             Ok(b) => b,
             Err(e) => {
-                return Json(JsonRpcResponse::err(Value::Null, CODE_PARSE_ERROR, format!("parse: {e}")))
-                    .into_response()
+                return Json(JsonRpcResponse::err(
+                    Value::Null,
+                    CODE_PARSE_ERROR,
+                    format!("parse: {e}"),
+                ))
+                .into_response()
             }
         };
         let trimmed = String::from_utf8_lossy(&body).trim().to_string();
@@ -131,13 +146,19 @@ impl Server {
             let batch: Vec<JsonRpcRequest> = match serde_json::from_slice(&body) {
                 Ok(v) => v,
                 Err(e) => {
-                    return Json(JsonRpcResponse::err(Value::Null, CODE_PARSE_ERROR, format!("batch parse: {e}")))
-                        .into_response()
+                    return Json(JsonRpcResponse::err(
+                        Value::Null,
+                        CODE_PARSE_ERROR,
+                        format!("batch parse: {e}"),
+                    ))
+                    .into_response()
                 }
             };
             // Gate shutdown on auth: dispatch is where checkSecret runs, so an
             // unauthenticated odm.shutdown leaves the daemon running.
-            let shutdown = batch.iter().any(|q| q.method == "odm.shutdown" && srv.check_secret(q));
+            let shutdown = batch
+                .iter()
+                .any(|q| q.method == "odm.shutdown" && srv.check_secret(q));
             let responses: Vec<JsonRpcResponse> = batch.iter().map(|q| srv.dispatch(q)).collect();
             if shutdown {
                 srv.daemon.signal_stop();
@@ -148,8 +169,12 @@ impl Server {
         let req: JsonRpcRequest = match serde_json::from_slice(&body) {
             Ok(v) => v,
             Err(e) => {
-                return Json(JsonRpcResponse::err(Value::Null, CODE_PARSE_ERROR, format!("parse: {e}")))
-                    .into_response()
+                return Json(JsonRpcResponse::err(
+                    Value::Null,
+                    CODE_PARSE_ERROR,
+                    format!("parse: {e}"),
+                ))
+                .into_response()
             }
         };
         let shutdown = req.method == "odm.shutdown" && srv.check_secret(&req);
@@ -175,9 +200,15 @@ impl Server {
             "odm.unpauseAll" => self.method_unpause(req, id, true),
             "odm.remove" => self.method_remove(req, id),
             "odm.tellStatus" => self.method_tell_status(req, id),
-            "odm.tellActive" => JsonRpcResponse::ok(id, json!(db_snapshots(&self.daemon.tell_active()))),
-            "odm.tellWaiting" => JsonRpcResponse::ok(id, json!(db_snapshots(&self.daemon.tell_waiting()))),
-            "odm.tellStopped" => JsonRpcResponse::ok(id, json!(db_snapshots(&self.daemon.tell_stopped()))),
+            "odm.tellActive" => {
+                JsonRpcResponse::ok(id, json!(db_snapshots(&self.daemon.tell_active())))
+            }
+            "odm.tellWaiting" => {
+                JsonRpcResponse::ok(id, json!(db_snapshots(&self.daemon.tell_waiting())))
+            }
+            "odm.tellStopped" => {
+                JsonRpcResponse::ok(id, json!(db_snapshots(&self.daemon.tell_stopped())))
+            }
             "odm.changeOption" => self.method_change_option(req, id),
             "odm.getGlobalStat" => JsonRpcResponse::ok(
                 id,
@@ -188,13 +219,28 @@ impl Server {
                 }),
             ),
             "odm.getVersion" => {
-                let features = ["Multi-Connection", "Range-Download", "Resume", "Batch", "Checksum", "RateLimit-Agent", "TLS"];
-                JsonRpcResponse::ok(id, json!({ "version": VERSION, "enabledFeatures": features }))
-            },
+                let features = [
+                    "Multi-Connection",
+                    "Range-Download",
+                    "Resume",
+                    "Batch",
+                    "Checksum",
+                    "RateLimit-Agent",
+                    "TLS",
+                ];
+                JsonRpcResponse::ok(
+                    id,
+                    json!({ "version": VERSION, "enabledFeatures": features }),
+                )
+            }
             // The real stop happens in handle_rpc after the reply is built;
             // reaching dispatch here only produces the OK response.
             "odm.shutdown" | "odm.noop" => JsonRpcResponse::ok(id, json!("OK")),
-            _ => JsonRpcResponse::err(id, CODE_METHOD_NOT_FOUND, format!("method not found: {}", req.method)),
+            _ => JsonRpcResponse::err(
+                id,
+                CODE_METHOD_NOT_FOUND,
+                format!("method not found: {}", req.method),
+            ),
         }
     }
 
@@ -222,7 +268,13 @@ impl Server {
         let p = strip_token(&req.params);
         let urls = match p.first() {
             Some(Value::Array(v)) => v,
-            Some(_) => return JsonRpcResponse::err(id, CODE_INVALID_PARAMS, "params[0] must be a url list"),
+            Some(_) => {
+                return JsonRpcResponse::err(
+                    id,
+                    CODE_INVALID_PARAMS,
+                    "params[0] must be a url list",
+                )
+            }
             None => return JsonRpcResponse::err(id, CODE_INVALID_PARAMS, "no urls"),
         };
         let conns = int_param(p, 1).unwrap_or(0) as i32;
@@ -307,7 +359,11 @@ impl Server {
     fn method_change_option(&self, req: &JsonRpcRequest, id: Value) -> JsonRpcResponse {
         let p = strip_token(&req.params);
         if p.len() < 2 {
-            return JsonRpcResponse::err(id, CODE_INVALID_PARAMS, "changeOption needs gid and options dict");
+            return JsonRpcResponse::err(
+                id,
+                CODE_INVALID_PARAMS,
+                "changeOption needs gid and options dict",
+            );
         }
         let gid = match p[0].as_str() {
             Some(v) => v.to_string(),
@@ -322,7 +378,13 @@ impl Server {
                 "max-download-limit" => {
                     let val = match v.as_str() {
                         Some(s) => s,
-                        None => return JsonRpcResponse::err(id, CODE_INVALID_PARAMS, "max-download-limit must be a string"),
+                        None => {
+                            return JsonRpcResponse::err(
+                                id,
+                                CODE_INVALID_PARAMS,
+                                "max-download-limit must be a string",
+                            )
+                        }
                     };
                     if let Err(e) = self.daemon.change_global_limit(val) {
                         return JsonRpcResponse::err(id, CODE_INTERNAL_ERROR, e);
@@ -331,7 +393,13 @@ impl Server {
                 "max-download-limit-per-task" => {
                     let val = match v.as_str() {
                         Some(s) => s,
-                        None => return JsonRpcResponse::err(id, CODE_INVALID_PARAMS, "max-download-limit-per-task must be a string"),
+                        None => {
+                            return JsonRpcResponse::err(
+                                id,
+                                CODE_INVALID_PARAMS,
+                                "max-download-limit-per-task must be a string",
+                            )
+                        }
                     };
                     if !self.daemon.change_task_limit(&gid, val) {
                         return JsonRpcResponse::err(id, CODE_INTERNAL_ERROR, "task not found");
@@ -340,16 +408,33 @@ impl Server {
                 "connections" => {
                     let nc = match int_param(std::slice::from_ref(v), 0) {
                         Ok(n) => n,
-                        Err(_) => return JsonRpcResponse::err(id, CODE_INVALID_PARAMS, "connections must be an integer"),
+                        Err(_) => {
+                            return JsonRpcResponse::err(
+                                id,
+                                CODE_INVALID_PARAMS,
+                                "connections must be an integer",
+                            )
+                        }
                     };
                     // 0/negative would retire every worker via graceful drain
                     // while chunks remain, reporting a half-empty file as
                     // complete with its control file deleted. Reject here.
                     if nc < 1 {
-                        return JsonRpcResponse::err(id, CODE_INVALID_PARAMS, "connections must be at least 1");
+                        return JsonRpcResponse::err(
+                            id,
+                            CODE_INVALID_PARAMS,
+                            "connections must be at least 1",
+                        );
                     }
-                    if !self.daemon.change_conns(&TaskID::from(gid.clone()), nc as i32) {
-                        return JsonRpcResponse::err(id, CODE_INTERNAL_ERROR, "task not found (or not started yet)");
+                    if !self
+                        .daemon
+                        .change_conns(&TaskID::from(gid.clone()), nc as i32)
+                    {
+                        return JsonRpcResponse::err(
+                            id,
+                            CODE_INTERNAL_ERROR,
+                            "task not found (or not started yet)",
+                        );
                     }
                 }
                 _ => {}
@@ -382,7 +467,9 @@ fn int_param(p: &[Value], idx: usize) -> Result<i64, String> {
             .as_i64()
             .or_else(|| n.as_f64().map(|f| f as i64))
             .ok_or_else(|| format!("param {idx} not a number")),
-        Some(Value::String(s)) => s.parse::<i64>().map_err(|_| format!("not an integer: {s:?}")),
+        Some(Value::String(s)) => s
+            .parse::<i64>()
+            .map_err(|_| format!("not an integer: {s:?}")),
         Some(_) => Err(format!("param {idx} not a number")),
         None => Err(format!("missing param {idx}")),
     }

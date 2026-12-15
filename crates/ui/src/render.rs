@@ -44,7 +44,10 @@ pub fn render_task_line(
         name_width = 4;
     }
     if bar_width < 2
-        && matches!(layout, LineLayout::Full | LineLayout::NoSpeedEta | LineLayout::NameBarPct)
+        && matches!(
+            layout,
+            LineLayout::Full | LineLayout::NoSpeedEta | LineLayout::NameBarPct
+        )
     {
         bar_width = 2;
     }
@@ -57,7 +60,11 @@ pub fn render_task_line(
     }
 
     // Name cell, padded by display cells (CJK/emoji count double).
-    let name = if v.filename.is_empty() { &v.url } else { &v.filename };
+    let name = if v.filename.is_empty() {
+        &v.url
+    } else {
+        &v.filename
+    };
     let name_cell = pad_to_cells(&truncate_name_to(name, name_width), name_width);
     let name_cell = if let Some(c) = color_cell(v.state, use_color) {
         format!("{c}{name_cell}{RESET}")
@@ -76,7 +83,11 @@ pub fn render_task_line(
         size.push_str(UNKNOWN_GLYPH);
     }
     if v.total_size <= 0 && v.state == TaskState::Completed && v.bytes_done > 0 {
-        size = format!("{}/{}", format_file_size(v.bytes_done), format_file_size(v.bytes_done));
+        size = format!(
+            "{}/{}",
+            format_file_size(v.bytes_done),
+            format_file_size(v.bytes_done)
+        );
     }
     let speed = format_speed(v.speed);
     let eta_cell = if v.state == TaskState::Completed {
@@ -96,7 +107,11 @@ pub fn render_task_line(
     let mut conn_display = " ".repeat(COL_CONNS);
     if v.connections > 0 && v.state != TaskState::Completed {
         let conn_str = format!("[x{}]", v.connections);
-        conn_display = format!("{}{}", conn_str, " ".repeat(COL_CONNS.saturating_sub(conn_str.len())));
+        conn_display = format!(
+            "{}{}",
+            conn_str,
+            " ".repeat(COL_CONNS.saturating_sub(conn_str.len()))
+        );
     }
 
     let bar = bar_indeterminate(v.bytes_done, v.total_size, bar_width, indeterminate_pos, "");
@@ -141,7 +156,10 @@ pub fn render_task_line(
             }
         }
         LineLayout::NameBarPct => {
-            format!("{}{}  {}[{}]  {}", glyph_cell, name_cell, conn_display, bar, pct_col)
+            format!(
+                "{}{}  {}[{}]  {}",
+                glyph_cell, name_cell, conn_display, bar, pct_col
+            )
         }
         LineLayout::NamePct => format!("{}{}  {}", glyph_cell, name_cell, pct_col),
         LineLayout::Full => {
@@ -174,24 +192,38 @@ pub fn render_task_line(
         if let Some(c) = pct_color {
             line = line.replacen(&pct_col, &format!("{c}{pct_col}{RESET}"), 1);
         }
-        if matches!(layout, LineLayout::Full | LineLayout::NoSpeedEta | LineLayout::NameBarPct) {
+        if matches!(
+            layout,
+            LineLayout::Full | LineLayout::NoSpeedEta | LineLayout::NameBarPct
+        ) {
             line = colorize_bar_in_line(&line);
         }
     }
 
     // Error badge — the only variable-width tail, present only on errored rows.
     if v.errors > 0
-        && matches!(layout, LineLayout::Full | LineLayout::NoSpeedEta | LineLayout::NameBarPct)
+        && matches!(
+            layout,
+            LineLayout::Full | LineLayout::NoSpeedEta | LineLayout::NameBarPct
+        )
     {
         let badge = format!(" e{}", v.errors);
-        line.push_str(&if use_color { format!("{RED}{badge}{RESET}") } else { badge });
+        line.push_str(&if use_color {
+            format!("{RED}{badge}{RESET}")
+        } else {
+            badge
+        });
     }
     line
 }
 
 fn color_cell(state: TaskState, use_color: bool) -> Option<&'static str> {
     let c = state_color(state, use_color);
-    if c.is_empty() { None } else { Some(c) }
+    if c.is_empty() {
+        None
+    } else {
+        Some(c)
+    }
 }
 
 /// Colour the characters inside the last `[...]` bracket pair of a line.
@@ -205,7 +237,12 @@ fn colorize_bar_in_line(line: &str) -> String {
         None => return line.to_string(),
     };
     let close = open + close_rel;
-    format!("{}{}{}", &line[..open + 1], colorize_bar(&line[open + 1..close], true), &line[close..])
+    format!(
+        "{}{}{}",
+        &line[..open + 1],
+        colorize_bar(&line[open + 1..close], true),
+        &line[close..]
+    )
 }
 
 /// `infoFixedWidth` — width of everything after the name in the FULL layout
@@ -247,8 +284,22 @@ mod tests {
 
     #[test]
     fn fixed_columns_pin_bar_and_percent() {
-        let a = render_task_line(&view(TaskState::Active, 100, 1000, 1024, 4), false, -1, 20, 30, LineLayout::Full);
-        let b = render_task_line(&view(TaskState::Active, 900000, 1000000, 1024 * 1024, 32), false, -1, 20, 30, LineLayout::Full);
+        let a = render_task_line(
+            &view(TaskState::Active, 100, 1000, 1024, 4),
+            false,
+            -1,
+            20,
+            30,
+            LineLayout::Full,
+        );
+        let b = render_task_line(
+            &view(TaskState::Active, 900000, 1000000, 1024 * 1024, 32),
+            false,
+            -1,
+            20,
+            30,
+            LineLayout::Full,
+        );
         // Same name width + bar width ⇒ the bar brackets land at the same cell.
         assert_eq!(a.find('['), b.find('['));
         assert_eq!(a.chars().count(), b.chars().count());
@@ -265,12 +316,22 @@ mod tests {
         assert!(s.contains("1.2 MiB/3.2 MiB"), "{s}");
         assert!(s.contains("220.8 KiB/s"), "{s}");
         assert!(s.contains("ETA 00:00:09"), "{s}");
-        assert_eq!(s.find("ETA 00:00:09").unwrap() + 12 + 2 + 10, s.find("[x25]").unwrap());
+        assert_eq!(
+            s.find("ETA 00:00:09").unwrap() + 12 + 2 + 10,
+            s.find("[x25]").unwrap()
+        );
     }
 
     #[test]
     fn completed_row_keeps_grid_and_blanks_speed_eta() {
-        let s = render_task_line(&view(TaskState::Completed, 100, 100, 0, 0), false, -1, 20, 30, LineLayout::Full);
+        let s = render_task_line(
+            &view(TaskState::Completed, 100, 100, 0, 0),
+            false,
+            -1,
+            20,
+            30,
+            LineLayout::Full,
+        );
         assert!(!s.contains("B/s"));
         assert!(!s.contains("ETA"));
         assert!(s.contains("100%"));
@@ -279,7 +340,14 @@ mod tests {
 
     #[test]
     fn sizeless_shows_unknown_percent() {
-        let s = render_task_line(&view(TaskState::Active, 100, -1, 0, 1), false, -1, 20, 30, LineLayout::Full);
+        let s = render_task_line(
+            &view(TaskState::Active, 100, -1, 0, 1),
+            false,
+            -1,
+            20,
+            30,
+            LineLayout::Full,
+        );
         assert!(s.contains('?'));
     }
 
@@ -294,7 +362,13 @@ mod tests {
     #[test]
     fn narrow_layouts_still_fit() {
         let v = view(TaskState::Active, 50, 100, 100, 1);
-        for layout in [LineLayout::Full, LineLayout::NoSpeedEta, LineLayout::NameBarPct, LineLayout::NamePct, LineLayout::Pct] {
+        for layout in [
+            LineLayout::Full,
+            LineLayout::NoSpeedEta,
+            LineLayout::NameBarPct,
+            LineLayout::NamePct,
+            LineLayout::Pct,
+        ] {
             let s = render_task_line(&v, false, -1, 12, 10, layout);
             // The renderer truncates to the terminal width; here just assert
             // each tier still renders its percent column.

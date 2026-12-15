@@ -21,5 +21,8 @@ pub use render::{
     render_task_line, LineLayout, COL_CONNS, COL_ELAPSED, COL_ETA, COL_GLYPH, COL_PCT, COL_SIZE,
     COL_SPEED,
 };
-pub use summary::{render_summary_width, status_glyph, format_file_size, format_file_size_short, format_speed, format_duration};
+pub use summary::{
+    format_duration, format_file_size, format_file_size_short, format_speed, render_summary_width,
+    status_glyph,
+};
 pub use termsize::{renderer_size, terminal_size, MIN_TERMINAL_HEIGHT, MIN_TERMINAL_WIDTH};

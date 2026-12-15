@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use download::TaskState;
 
-use super::ansi::{display_width, fit_width, pad_to_cells};
+use super::ansi::{display_width, fit_width, pad_to_cells, truncate_visible_width};
 use super::bar::{bar_indeterminate, colorize_bar, BAR_WIDTH};
 use super::color::{CYAN, GREEN, GREY, RED, RESET, YELLOW};
 use super::render::{COL_CONNS, COL_ELAPSED, COL_ETA, COL_GLYPH, COL_PCT, COL_SIZE, COL_SPEED};
@@ -110,8 +110,18 @@ pub fn render_summary(
     use_color: bool,
 ) -> String {
     render_summary_width(
-        completed, total, speed_bps, eta, elapsed, bytes_done, total_size,
-        connections, use_color, 0, BAR_WIDTH, 0,
+        completed,
+        total,
+        speed_bps,
+        eta,
+        elapsed,
+        bytes_done,
+        total_size,
+        connections,
+        use_color,
+        0,
+        BAR_WIDTH,
+        0,
     )
 }
 
@@ -140,7 +150,11 @@ pub fn render_summary_width(
     // grid (and the bar column) stays put.
     let all_done = total > 0 && completed >= total;
 
-    let speed = if all_done { String::new() } else { format_speed(speed_bps) };
+    let speed = if all_done {
+        String::new()
+    } else {
+        format_speed(speed_bps)
+    };
     let sp = fit_width(&speed, COL_SPEED);
     let eta_cell = if all_done {
         " ".repeat(COL_ETA)
@@ -159,7 +173,11 @@ pub fn render_summary_width(
     } else {
         String::new()
     };
-    let conn_cell = format!("{}{}", conn_str, " ".repeat(COL_CONNS.saturating_sub(conn_str.len())));
+    let conn_cell = format!(
+        "{}{}",
+        conn_str,
+        " ".repeat(COL_CONNS.saturating_sub(conn_str.len()))
+    );
 
     let mut size = format_file_size(bytes_done);
     if total_size > 0 {
@@ -175,11 +193,29 @@ pub fn render_summary_width(
         UNKNOWN_GLYPH.to_string()
     };
     let pct_col = fit_width(&pct_str, COL_PCT);
-    let bar = colorize_bar(&bar_indeterminate(bytes_done, total_size, bar_width, -1, ""), use_color);
+    let bar = colorize_bar(
+        &bar_indeterminate(bytes_done, total_size, bar_width, -1, ""),
+        use_color,
+    );
 
     let left_text = format!("Total: {completed}/{total} completed");
-    let left_colored = if use_color { format!("{GREEN}{left_text}{RESET}") } else { left_text.clone() };
-    let pct_colored = if use_color { format!("{GREEN}{pct_col}{RESET}") } else { pct_col.clone() };
+    let short_text = format!("Total: {completed}/{total}");
+    let label_width = COL_GLYPH + name_width;
+    let label = if term_width == 0 || display_width(&left_text) <= label_width {
+        &left_text
+    } else {
+        &short_text
+    };
+    let left_colored = if use_color {
+        format!("{GREEN}{label}{RESET}")
+    } else {
+        label.to_string()
+    };
+    let pct_colored = if use_color {
+        format!("{GREEN}{pct_col}{RESET}")
+    } else {
+        pct_col.clone()
+    };
     let sp_colored = if use_color && !all_done {
         format!("{YELLOW}{sp}{RESET}")
     } else {
@@ -192,26 +228,23 @@ pub fn render_summary_width(
     };
 
     if term_width > 0 {
-        let left_cell = pad_to_cells(&left_colored, COL_GLYPH + name_width);
+        let left_cell = pad_to_cells(
+            &truncate_visible_width(&left_colored, label_width),
+            label_width,
+        );
         let line = format!(
             "{left_cell}  {size_cell}  {sp_colored}  {eta_cell}  {elapsed_colored}{conn_cell}[{bar}]  {pct_colored}"
         );
         if display_width(&line) <= term_width {
             return line;
         }
-        // Narrow terminals: shorten the left label, then drop the info columns
-        // rather than letting truncation eat the bar and percent.
-        let short = format!("Total: {completed}/{total}");
-        let short_colored = if use_color { format!("{GREEN}{short}{RESET}") } else { short };
-        let short_cell = pad_to_cells(&short_colored, COL_GLYPH + name_width);
-        let short_line = format!(
-            "{short_cell}  {size_cell}  {sp_colored}  {eta_cell}  {elapsed_colored}{conn_cell}[{bar}]  {pct_colored}"
-        );
-        if display_width(&short_line) <= term_width {
-            return short_line;
-        }
+        // Still too narrow: drop the label/info rather than eat the bar and percent.
         let tail = format!("[{bar}]  {pct_colored}");
-        return if display_width(&tail) <= term_width { tail } else { pct_colored };
+        return if display_width(&tail) <= term_width {
+            tail
+        } else {
+            pct_colored
+        };
     }
 
     // Non-TTY: compact pipe-separated form, still carrying the aggregate count.
@@ -248,13 +281,26 @@ mod tests {
     #[test]
     fn duration_is_fixed_width_and_capped() {
         assert_eq!(format_duration(Duration::ZERO), "      ?");
-        assert_eq!(format_duration(Duration::from_secs(5 * 3600 + 61)), "05:01:01");
+        assert_eq!(
+            format_duration(Duration::from_secs(5 * 3600 + 61)),
+            "05:01:01"
+        );
         assert_eq!(format_duration(Duration::from_secs(100 * 3600)), "99:59:59");
     }
 
     #[test]
     fn all_done_summary_drops_speed_and_eta() {
-        let s = render_summary(2, 2, 0, Duration::ZERO, Duration::from_secs(3), 2048, 2048, 0, false);
+        let s = render_summary(
+            2,
+            2,
+            0,
+            Duration::ZERO,
+            Duration::from_secs(3),
+            2048,
+            2048,
+            0,
+            false,
+        );
         assert!(s.contains("Total: 2/2 completed"));
         assert!(!s.contains("ETA"));
         assert!(!s.contains("B/s"));
@@ -264,8 +310,18 @@ mod tests {
     #[test]
     fn summary_reuses_task_line_columns() {
         let s = render_summary_width(
-            0, 1, 231292, Duration::from_secs(9), Duration::from_secs(5),
-            1258291, 3355443, 25, false, 151, 30, 43,
+            0,
+            1,
+            231292,
+            Duration::from_secs(9),
+            Duration::from_secs(5),
+            1258291,
+            3355443,
+            25,
+            false,
+            151,
+            30,
+            43,
         );
         assert!(s.contains("1.2 MiB/3.2 MiB"), "{s}");
         assert!(s.contains("ETA 00:00:09"), "{s}");
@@ -279,8 +335,18 @@ mod tests {
     #[test]
     fn narrow_summary_keeps_bar_and_percent() {
         let s = render_summary_width(
-            0, 1, 231292, Duration::from_secs(9), Duration::from_secs(5),
-            1258291, 3355443, 25, false, 40, 10, 6,
+            0,
+            1,
+            231292,
+            Duration::from_secs(9),
+            Duration::from_secs(5),
+            1258291,
+            3355443,
+            25,
+            false,
+            40,
+            10,
+            6,
         );
         assert!(s.contains('[') && s.contains("%"), "{s}");
         assert!(display_width(&s) <= 40, "{s}");
@@ -289,8 +355,18 @@ mod tests {
     #[test]
     fn aggregate_connections_are_hidden_when_idle() {
         let s = render_summary_width(
-            1, 1, 0, Duration::ZERO, Duration::from_secs(3),
-            1024, 1024, 8, false, 151, 30, 43,
+            1,
+            1,
+            0,
+            Duration::ZERO,
+            Duration::from_secs(3),
+            1024,
+            1024,
+            8,
+            false,
+            151,
+            30,
+            43,
         );
         assert!(!s.contains("[x8]"), "{s}");
     }

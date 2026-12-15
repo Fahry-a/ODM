@@ -151,26 +151,35 @@ impl Daemon {
 
     /// `pause` — marks a task paused by id (no-op if unknown).
     pub fn pause(&self, id: &TaskID) -> bool {
-        self.mgr.task(id).map(|t| {
-            t.pause();
-            true
-        }).unwrap_or(false)
+        self.mgr
+            .task(id)
+            .map(|t| {
+                t.pause();
+                true
+            })
+            .unwrap_or(false)
     }
 
     /// `unpause` — resumes a paused task.
     pub fn unpause(&self, id: &TaskID) -> bool {
-        self.mgr.task(id).map(|t| {
-            t.unpause();
-            true
-        }).unwrap_or(false)
+        self.mgr
+            .task(id)
+            .map(|t| {
+                t.unpause();
+                true
+            })
+            .unwrap_or(false)
     }
 
     /// `remove` — cancels and forgets a task (best-effort).
     pub fn remove(&self, id: &TaskID) -> bool {
-        self.mgr.task(id).map(|t| {
-            t.cancel();
-            true
-        }).unwrap_or(false)
+        self.mgr
+            .task(id)
+            .map(|t| {
+                t.cancel();
+                true
+            })
+            .unwrap_or(false)
     }
 
     /// `change_global_limit` — updates the global rate limit (RPC
@@ -182,13 +191,19 @@ impl Daemon {
     /// `change_task_limit` — updates the per-task rate limit (RPC
     /// changeOption "max-download-limit-per-task").
     pub fn change_task_limit(&self, id: &TaskID, spec: &str) -> bool {
-        self.mgr.task(id).map(|t| t.set_task_rate(spec)).unwrap_or(false)
+        self.mgr
+            .task(id)
+            .map(|t| t.set_task_rate(spec))
+            .unwrap_or(false)
     }
 
     /// `change_conns` — adjusts a running task's connection count (RPC
     /// changeOption "connections").
     pub fn change_conns(&self, id: &TaskID, new_conns: i32) -> bool {
-        self.mgr.task(id).map(|t| t.adjust_conns(new_conns, None, None)).unwrap_or(false)
+        self.mgr
+            .task(id)
+            .map(|t| t.adjust_conns(new_conns, None, None))
+            .unwrap_or(false)
     }
 
     /// `tell_status` — the snapshot of one task by id.
@@ -230,14 +245,20 @@ mod tests {
     }
 
     fn mgr_for_tests() -> Arc<Manager> {
-        Arc::new(Manager::new_manager(download::ExecOptions {
-            dir: std::env::temp_dir().to_string_lossy().into_owned(),
-            connections: 2,
-            chunk_size: 4096,
-            timeout: Duration::from_secs(5),
-            check_cert: true,
-            ..Default::default()
-        }, None).unwrap())
+        Arc::new(
+            Manager::new_manager(
+                download::ExecOptions {
+                    dir: std::env::temp_dir().to_string_lossy().into_owned(),
+                    connections: 2,
+                    chunk_size: 4096,
+                    timeout: Duration::from_secs(5),
+                    check_cert: true,
+                    ..Default::default()
+                },
+                None,
+            )
+            .unwrap(),
+        )
     }
 
     // daemon_idle_test.go — TestEmptySchedulerStaysIdleWhenNoTasks: a
@@ -256,7 +277,10 @@ mod tests {
 
         // Still parked after 500ms — the permanent idle hold is installed.
         tokio::time::sleep(Duration::from_millis(500)).await;
-        assert!(!d.dead(), "empty scheduler finished Run within 500ms — idle hold broken");
+        assert!(
+            !d.dead(),
+            "empty scheduler finished Run within 500ms — idle hold broken"
+        );
 
         // Cancelling the ctx must release the idle hold and let Run return.
         ctx.cancel();
@@ -264,7 +288,10 @@ mod tests {
         while !d.dead() && Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        assert!(d.dead(), "scheduler never reported dead after ctx cancel (goroutine leak?)");
+        assert!(
+            d.dead(),
+            "scheduler never reported dead after ctx cancel (goroutine leak?)"
+        );
     }
 
     // daemon_idle_test.go — TestEmptySchedulerAdmitsLateTask.
@@ -313,7 +340,10 @@ mod tests {
         while !d.dead() && Instant::now() < deadline {
             tokio::time::sleep(Duration::from_millis(10)).await;
         }
-        assert!(d.dead(), "scheduler never wound down after ctx cancel (deadlock?)");
+        assert!(
+            d.dead(),
+            "scheduler never wound down after ctx cancel (deadlock?)"
+        );
         // The single cancelled task must be tallied as failed — the bug
         // reported "0 failed" for ^C because Run returned without draining compl.
         assert_eq!(d.sch.failed_count(), 1);

@@ -45,7 +45,7 @@ done <<< "$NUMBERS"
   echo ""
   echo "---"
   echo ""
-  echo "## Merged pull requests"
+  echo "### Merged pull requests"
   echo ""
   printf '%s' "$LINES"
 } >> /tmp/release-notes.md

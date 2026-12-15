@@ -6,7 +6,7 @@ use std::io::{IsTerminal, Write};
 use std::sync::{Arc, Mutex};
 use std::time::{Duration, Instant};
 
-use download::{Ctx, ProgressView, TaskState, TaskID};
+use download::{Ctx, ProgressView, TaskID, TaskState};
 use tokio::sync::mpsc::{self, Receiver, Sender};
 
 use super::ansi::{display_width, truncate_visible_width};
@@ -20,6 +20,10 @@ const ANSI_CLEAR_LINE: &str = "\x1b[2K";
 const ANSI_CURSOR_UP: &str = "\x1b[A";
 const ANSI_CURSOR_HIDE: &str = "\x1b[?25l";
 const ANSI_CURSOR_SHOW: &str = "\x1b[?25h";
+
+/// Name column floor: below this the summary label can't fit its grid cell and
+/// the renderer drops it, leaving a bar-only second line.
+const MIN_NAME_WIDTH: usize = 19;
 
 /// Per-task snapshot cache plus the most recent live/queued slices.
 #[derive(Default)]
@@ -83,7 +87,11 @@ impl Renderer {
     pub fn new_stdout(quiet: bool) -> Renderer {
         let tty = !quiet && std::io::stdout().is_terminal();
         let use_color = tty && std::env::var_os("NO_COLOR").is_none();
-        let fd = if std::io::stdout().is_terminal() { Some(1) } else { None };
+        let fd = if std::io::stdout().is_terminal() {
+            Some(1)
+        } else {
+            None
+        };
         Renderer::build(Box::new(std::io::stdout()), tty, use_color, quiet, fd)
     }
 
@@ -98,7 +106,11 @@ impl Renderer {
 
     /// Inject a writer (tests capture output in a buffer). `tty` is explicit:
     /// generic writers can't be probed for terminal-ness in Rust.
-    pub fn new_with_writer<W: Write + Send + 'static>(writer: W, tty: bool, quiet: bool) -> Renderer {
+    pub fn new_with_writer<W: Write + Send + 'static>(
+        writer: W,
+        tty: bool,
+        quiet: bool,
+    ) -> Renderer {
         let use_color = tty && std::env::var_os("NO_COLOR").is_none();
         Renderer::build(Box::new(writer), tty, use_color, quiet, None)
     }
@@ -204,13 +216,19 @@ impl Renderer {
 
     /// `InterjectWriter` — adapt a logging sink to `Interject`.
     pub fn interject_writer(self: &Arc<Self>) -> InterjectWriter {
-        InterjectWriter { renderer: self.clone() }
+        InterjectWriter {
+            renderer: self.clone(),
+        }
     }
 
     /// `updateCache` — merge live/queued into the cache and promote vanished
     /// tasks to terminal state so a finished line stays on screen at 100%.
     /// (nil, nil) is the post-run final frame: re-render from cache.
-    fn update_cache(st: &mut State, live: Option<&[ProgressView]>, queued: Option<&[ProgressView]>) -> Vec<ProgressView> {
+    fn update_cache(
+        st: &mut State,
+        live: Option<&[ProgressView]>,
+        queued: Option<&[ProgressView]>,
+    ) -> Vec<ProgressView> {
         match (live, queued) {
             (None, None) => {
                 for v in st.cur.cache.values_mut() {
@@ -238,9 +256,12 @@ impl Renderer {
                     }
                     st.cur.cache.insert(vc.id.clone(), vc);
                 }
-                let present: HashSet<&TaskID> = live.iter().chain(queued.iter()).map(|v| &v.id).collect();
+                let present: HashSet<&TaskID> =
+                    live.iter().chain(queued.iter()).map(|v| &v.id).collect();
                 for v in st.cur.cache.values_mut() {
-                    if present.contains(&v.id) || matches!(v.state, TaskState::Completed | TaskState::Error) {
+                    if present.contains(&v.id)
+                        || matches!(v.state, TaskState::Completed | TaskState::Error)
+                    {
                         continue;
                     }
                     // Only retire entries that actually look finished; a
@@ -284,13 +305,21 @@ impl Renderer {
         st.indeterminate_tick += 1;
     }
 
-    fn compose_lines_in(&self, st: &mut State, view: &[ProgressView], stats: &ViewStats) -> Vec<String> {
+    fn compose_lines_in(
+        &self,
+        st: &mut State,
+        view: &[ProgressView],
+        stats: &ViewStats,
+    ) -> Vec<String> {
         let (width, height) = (self.size_fn)();
         let (bar_w, name_w, _min_w, layout) = layout_for(width);
         let mut lines = Vec::new();
         let mut hidden = 0usize;
         let pos = bounce_position(st.indeterminate_tick, bar_w);
-        let elapsed = st.started_at.map(|t| (self.clock)().saturating_duration_since(t)).unwrap_or_default();
+        let elapsed = st
+            .started_at
+            .map(|t| (self.clock)().saturating_duration_since(t))
+            .unwrap_or_default();
 
         let mut row_budget = height.max(1);
         if stats.total > 0 {
@@ -307,7 +336,8 @@ impl Renderer {
                 continue;
             }
             let indeterminate_pos = if v.total_size <= 0 { pos as i64 } else { -1 };
-            let line = render_task_line(v, self.use_color, indeterminate_pos, name_w, bar_w, layout);
+            let line =
+                render_task_line(v, self.use_color, indeterminate_pos, name_w, bar_w, layout);
             lines.push(truncate_to_width(&line, width));
         }
         if stats.total > 0 {
@@ -337,10 +367,19 @@ impl Renderer {
 
     /// `emitNonTTY` — print only on milestones (completed count changes), on a
     /// ~2s interval, or on the forced final frame.
-    fn emit_non_tty(&self, st: &mut State, view: &[ProgressView], stats: &ViewStats, final_frame: bool) {
+    fn emit_non_tty(
+        &self,
+        st: &mut State,
+        view: &[ProgressView],
+        stats: &ViewStats,
+        final_frame: bool,
+    ) {
         let now = (self.clock)();
         let key = format!("{}|{}", stats.completed, stats.total);
-        let interval_elapsed = st.last_non_tty_flush.map(|t| now.saturating_duration_since(t) >= self.non_tty_interval).unwrap_or(false);
+        let interval_elapsed = st
+            .last_non_tty_flush
+            .map(|t| now.saturating_duration_since(t) >= self.non_tty_interval)
+            .unwrap_or(false);
         let milestone = key != st.last_logged_key;
         // Before the first snapshot there is nothing to draw; Go's first frame
         // already carries the probed task. A forced final frame that repeats a
@@ -353,10 +392,20 @@ impl Renderer {
         let full = final_frame || milestone;
         st.last_non_tty_flush = Some(now);
         st.last_logged_key = key;
-        let elapsed = st.started_at.map(|t| now.saturating_duration_since(t)).unwrap_or_default();
+        let elapsed = st
+            .started_at
+            .map(|t| now.saturating_duration_since(t))
+            .unwrap_or_default();
         let summary = render_summary(
-            stats.completed, stats.total, stats.speed, stats.max_eta, elapsed,
-            stats.bytes_done, stats.total_size, stats.connections, self.use_color,
+            stats.completed,
+            stats.total,
+            stats.speed,
+            stats.max_eta,
+            elapsed,
+            stats.bytes_done,
+            stats.total_size,
+            stats.connections,
+            self.use_color,
         );
         let mut out = String::new();
         if full {
@@ -365,7 +414,14 @@ impl Renderer {
                 if !is_active(v) {
                     continue;
                 }
-                out.push_str(&render_task_line(v, self.use_color, -1, 40, BAR_WIDTH, LineLayout::Full));
+                out.push_str(&render_task_line(
+                    v,
+                    self.use_color,
+                    -1,
+                    40,
+                    BAR_WIDTH,
+                    LineLayout::Full,
+                ));
                 out.push('\n');
             }
         }
@@ -499,7 +555,13 @@ pub fn is_active(v: &ProgressView) -> bool {
 /// drop, down to a percent-only floor for ~10-column terminals.
 pub fn layout_for(term_width: usize) -> (usize, usize, usize, LineLayout) {
     let (bar_w, name_w, min_w, layout) = if term_width >= 96 {
-        let bar = BAR_WIDTH;
+        // Shrink the bar before the name: a fixed 30-cell bar starves the name
+        // on ~112-column terminals and breaks the one-grid summary alignment.
+        let bar = BAR_WIDTH.min(
+            term_width
+                .saturating_sub(super::render::INFO_FIXED_WIDTH + COL_GLYPH + MIN_NAME_WIDTH + 1)
+                .max(2),
+        );
         let name = term_width.saturating_sub(super::render::info_block_width_for(bar) + 1);
         let min = COL_GLYPH + super::render::INFO_FIXED_WIDTH + bar + 1;
         (bar, name, min, LineLayout::Full)
@@ -521,7 +583,11 @@ pub fn layout_for(term_width: usize) -> (usize, usize, usize, LineLayout) {
     } else {
         (0, term_width.saturating_sub(1).max(1), 0, LineLayout::Pct)
     };
-    let name_w = if name_w < 4 && layout != LineLayout::Pct { 4 } else { name_w };
+    let name_w = if name_w < 4 && layout != LineLayout::Pct {
+        4
+    } else {
+        name_w
+    };
     (bar_w, name_w, min_w, layout)
 }
 
@@ -612,7 +678,29 @@ mod tests {
         r.frame(None, None); // final frame: cache only
         let out = output(&buf);
         // The cached task must still render (not vanish to Total: 0/0).
-        assert!(out.contains("f.bin") || out.contains("Total: 1/1"), "out: {out}");
+        assert!(
+            out.contains("f.bin") || out.contains("Total: 1/1"),
+            "out: {out}"
+        );
+    }
+
+    #[test]
+    fn medium_width_keeps_filename_and_total_label() {
+        let buf = SharedBuf(Arc::new(Mutex::new(Vec::new())));
+        let mut r = Renderer::new_with_writer(buf.clone(), true, false);
+        r.set_size_fn(|| (111, 24)); // 112-column terminal, minus the wrap guard
+        let mut v = view("a", TaskState::Completed, 100, 100);
+        v.filename = "GE-Proton11-19_1-x86_64.tar.gz".into();
+        r.frame(Some(&[v]), None);
+        let out = output(&buf);
+        assert!(
+            out.contains("GE-Proton"),
+            "filename crushed to a stub: {out}"
+        );
+        assert!(
+            out.contains("Total: 1/1 completed"),
+            "total label dropped: {out}"
+        );
     }
 
     #[test]
@@ -624,9 +712,16 @@ mod tests {
         r.frame(Some(&[view("a", TaskState::Completed, 100, 100)]), None);
         r.frame(None, None); // forced final after the completed milestone
         let text = output(&buf);
-        assert!(!text.contains("Total: 0/0"), "empty start frame leaked: {text}");
+        assert!(
+            !text.contains("Total: 0/0"),
+            "empty start frame leaked: {text}"
+        );
         // Go prints the completed frame twice (milestone + forced final).
-        assert_eq!(text.matches("---\n").count(), 3, "frame count differs from Go: {text}");
+        assert_eq!(
+            text.matches("---\n").count(),
+            3,
+            "frame count differs from Go: {text}"
+        );
     }
 
     #[test]
@@ -639,6 +734,10 @@ mod tests {
         r.frame(Some(&[v]), None);
         let text = output(&buf);
         // The bar itself contains "---", so count the full-block header only.
-        assert_eq!(text.matches("---\n> ").count(), 1, "throttled frames printed twice: {text}");
+        assert_eq!(
+            text.matches("---\n> ").count(),
+            1,
+            "throttled frames printed twice: {text}"
+        );
     }
 }

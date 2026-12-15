@@ -11,7 +11,7 @@
 | 🔴 High | Reliability | Add fault-injection/stress tests for retries, cancellation, resume, and partial failures |
 | 🟠 Medium | `smart` profile | Replace static heuristics with measurements from probing/telemetry where practical |
 | 🟠 Medium | `both` profile | Validate the complexity with real benchmarks before expanding the feature |
-| 🟠 Medium | `main.go` | Keep the CLI entry point thin; move orchestration into application-level components if it keeps growing |
+| 🟠 Medium | `main.rs` | Keep the CLI entry point thin; move orchestration into application-level components if it keeps growing |
 | 🟡 Low | Documentation | Document scheduler invariants and engine-selection rationale |
 
 ---
@@ -20,7 +20,7 @@
 
 ### Why
 
-`internal/scheduler/balancer.go` is deliberately designed as a pure function, which makes it an excellent target for exhaustive/property-based testing.
+`crates/scheduler/src/balancer.rs` is deliberately designed as a pure function, which makes it an excellent target for exhaustive/property-based testing.
 
 The current logic has several interacting rules:
 
@@ -158,24 +158,23 @@ Do not make this unnecessarily complicated until benchmark data shows that the c
 
 ---
 
-## 6. Keep `main.go` as a composition root
+## 6. Keep `main.rs` as a composition root
 
-`cmd/odm/main.go` is already responsible for connecting many subsystems. As features grow, avoid turning it into a central implementation file.
+`crates/app/src/main.rs` is already responsible for connecting many subsystems. As features grow, avoid turning it into a central implementation file.
 
 Prefer a shape like:
 
 ```text
-cmd/odm/main.go
-    -> app.Run()
-        -> config
-        -> probe
-        -> scheduler
-        -> download manager
-        -> UI
-        -> RPC
+crates/app/src/main.rs
+    -> config::setup
+    -> transport::probe
+    -> scheduler / balancer
+    -> download::Manager / Scheduler
+    -> ui::Renderer
+    -> rpc::Server
 ```
 
-The command package should primarily parse/assemble dependencies and start the application. Domain logic should remain in `internal/*` packages.
+The binary crate should primarily parse/assemble dependencies and start the application. Domain logic should remain in the other `crates/*` libraries.
 
 ---
 
@@ -202,12 +201,11 @@ This makes future scheduler refactors safer and makes tests easier to understand
 
 ## 8. Add race/concurrency validation to the normal development workflow
 
-Because ODM is heavily goroutine-based, routinely run:
+Because ODM is async and shares state across worker tasks, routinely run:
 
 ```bash
-go test ./...
-go test -race ./...
-go vet ./...
+cargo test --workspace --locked
+cargo clippy --workspace --all-targets --locked
 ```
 
 and keep concurrency-heavy tests deterministic where possible.
@@ -238,7 +236,7 @@ Only then should additional features be prioritized.
 
 - [ ] Expand scheduler table tests
 - [ ] Add balancer invariants/property tests
-- [ ] Add `go test -race ./...` to CI
+- [ ] Add repeat-run concurrency tests to CI
 - [ ] Add fault-injection tests
 - [ ] Test resume/corruption/ETag scenarios
 
@@ -260,7 +258,7 @@ Only then should additional features be prioritized.
 
 ### Phase 4 — Maintainability
 
-- [ ] Keep `cmd/odm/main.go` thin
+- [ ] Keep `crates/app/src/main.rs` thin
 - [ ] Document scheduler contracts
 - [ ] Document engine-selection decisions
 - [ ] Keep RPC/API behavior covered by tests

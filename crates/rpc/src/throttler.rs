@@ -24,7 +24,10 @@ impl ProgressThrottler {
         // Go's zero-value `last` is in the past, so the first Forward always
         // emits. An Instant in the past is simulated with `Instant::now() -
         // THROTTLE_INTERVAL`.
-        Arc::new(ProgressThrottler { bc, mu: Mutex::new(Instant::now() - THROTTLE_INTERVAL) })
+        Arc::new(ProgressThrottler {
+            bc,
+            mu: Mutex::new(Instant::now() - THROTTLE_INTERVAL),
+        })
     }
 
     /// `forward` — returns a `scheduler.ProgressCB`. Emits one
@@ -89,7 +92,10 @@ mod tests {
         let bc2 = Broadcaster::new();
         let (_id2, mut rx2) = bc2.register();
         let v = view();
-        bc2.broadcast(Event { method: "onDownloadProgress".into(), params: snapshot_params(&v) });
+        bc2.broadcast(Event {
+            method: "onDownloadProgress".into(),
+            params: snapshot_params(&v),
+        });
         let ev = rx2.recv().await.unwrap();
         assert_eq!(ev.params["goid"], json!("odm-1"));
         assert_eq!(ev.params["status"], json!("queued"));

@@ -32,13 +32,21 @@ pub struct JsonRpcResponse {
 
 impl JsonRpcResponse {
     pub fn ok(id: Value, result: Value) -> JsonRpcResponse {
-        JsonRpcResponse { jsonrpc: "2.0", result: Some(result), error: None, id }
+        JsonRpcResponse {
+            jsonrpc: "2.0",
+            result: Some(result),
+            error: None,
+            id,
+        }
     }
     pub fn err(id: Value, code: i32, message: impl Into<String>) -> JsonRpcResponse {
         JsonRpcResponse {
             jsonrpc: "2.0",
             result: None,
-            error: Some(RpcError { code, message: message.into() }),
+            error: Some(RpcError {
+                code,
+                message: message.into(),
+            }),
             id,
         }
     }
@@ -79,11 +87,14 @@ mod tests {
 
     #[test]
     fn response_serialization_omits_absent_result() {
-        let ok = serde_json::to_value(JsonRpcResponse::ok(Value::from(1), Value::from("OK"))).unwrap();
+        let ok =
+            serde_json::to_value(JsonRpcResponse::ok(Value::from(1), Value::from("OK"))).unwrap();
         assert_eq!(ok["result"], Value::from("OK"));
         assert!(ok.get("error").is_none());
 
-        let err = serde_json::to_value(JsonRpcResponse::err(Value::from(2), CODE_AUTH_ERROR, "bad")).unwrap();
+        let err =
+            serde_json::to_value(JsonRpcResponse::err(Value::from(2), CODE_AUTH_ERROR, "bad"))
+                .unwrap();
         assert!(err.get("result").is_none());
         assert_eq!(err["error"]["code"], Value::from(CODE_AUTH_ERROR));
         assert_eq!(err["id"], Value::from(2));

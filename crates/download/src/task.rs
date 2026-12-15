@@ -14,7 +14,9 @@ use transport::{Client, ProbeResult};
 use crate::chunkqueue::{ChunkQueue, WorkQueue};
 use crate::engine::Engine;
 
-pub use crate::task_filename::{derive_filename, flatten_filename, format_seg_size, size_or_unknown};
+pub use crate::task_filename::{
+    derive_filename, flatten_filename, format_seg_size, size_or_unknown,
+};
 
 /// `persistCheckpointInterval` — control-file flush every N chunks.
 pub const PERSIST_CHECKPOINT_INTERVAL: i64 = 16;
@@ -225,7 +227,11 @@ pub struct Error {
 
 impl Error {
     pub fn msg(m: impl Into<String>) -> Error {
-        Error { msg: m.into(), status: None, permanent: false }
+        Error {
+            msg: m.into(),
+            status: None,
+            permanent: false,
+        }
     }
 }
 
@@ -237,7 +243,11 @@ impl std::fmt::Display for Error {
 
 impl From<transport::StatusError> for Error {
     fn from(e: transport::StatusError) -> Error {
-        Error { msg: e.err, status: Some(e.status), permanent: e.permanent }
+        Error {
+            msg: e.err,
+            status: Some(e.status),
+            permanent: e.permanent,
+        }
     }
 }
 
@@ -275,7 +285,11 @@ pub fn is_permanent(e: &Error) -> bool {
 }
 
 pub fn status_err(msg: impl Into<String>, status: u16) -> Error {
-    Error { msg: msg.into(), status: Some(status), permanent: is_permanent_status(status) }
+    Error {
+        msg: msg.into(),
+        status: Some(status),
+        permanent: is_permanent_status(status),
+    }
 }
 
 fn is_permanent_status(status: u16) -> bool {
@@ -421,7 +435,8 @@ impl Task {
             id: self.id.clone(),
             url: self.url.clone(),
             filename: self.filename(),
-            state: TaskState::try_from(self.state.load(Ordering::SeqCst)).unwrap_or(TaskState::Queued),
+            state: TaskState::try_from(self.state.load(Ordering::SeqCst))
+                .unwrap_or(TaskState::Queued),
 
             bytes_done: self.bytes_done.load(Ordering::SeqCst),
             speed: self.speed.load(Ordering::SeqCst),
@@ -429,7 +444,10 @@ impl Task {
             errors: self.errors.load(Ordering::SeqCst),
             retries: self.retries.load(Ordering::SeqCst),
             total_size: probe.as_ref().map(|p| p.total_size).unwrap_or(0),
-            final_url: probe.as_ref().map(|p| p.final_url.clone()).unwrap_or_default(),
+            final_url: probe
+                .as_ref()
+                .map(|p| p.final_url.clone())
+                .unwrap_or_default(),
             single_stream: probe.as_ref().map(|p| p.single_stream).unwrap_or(false),
             eta: self.estimate_eta(),
         }
@@ -480,7 +498,12 @@ impl Task {
     /// spawns new workers guarded by `adjust_done` so it can't race a finished
     /// `start()` — spawns are detached in Rust (no workerWg.Add), so there is
     /// no Add-after-Wait hazard here.
-    pub fn adjust_conns(self: &Arc<Self>, target: i32, ctx: Option<Ctx>, sink: Option<Sink>) -> bool {
+    pub fn adjust_conns(
+        self: &Arc<Self>,
+        target: i32,
+        ctx: Option<Ctx>,
+        sink: Option<Sink>,
+    ) -> bool {
         let target = target.max(1);
         let ctx = match ctx {
             Some(c) => c,
@@ -585,7 +608,11 @@ impl Task {
         let (total, done, sp) = {
             let probe = self.probe.lock().unwrap();
             let total = probe.as_ref().map(|p| p.total_size).unwrap_or(0);
-            (total, self.bytes_done.load(Ordering::SeqCst), self.speed.load(Ordering::SeqCst))
+            (
+                total,
+                self.bytes_done.load(Ordering::SeqCst),
+                self.speed.load(Ordering::SeqCst),
+            )
         };
         if total <= 0 || done >= total || sp <= 0 {
             return Duration::ZERO;
@@ -634,7 +661,9 @@ mod tests {
         );
         *t.queue.lock().unwrap() = Some(Arc::new(ChunkQueue::new(1024, 512)));
         let eng = t.current_engine();
-        let c = eng.next().expect("engine must expose the chunks from Task::queue");
+        let c = eng
+            .next()
+            .expect("engine must expose the chunks from Task::queue");
         assert_eq!(c.start, 0);
         assert_eq!(c.end, 511);
     }

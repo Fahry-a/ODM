@@ -10,7 +10,8 @@ use std::time::Duration;
 
 use axum::Router;
 use download::{
-    exit_code, exit_code_from, ChooseProfile, Ctx, ExecOptions, Manager, ProgressView, ServerCapabilities,
+    exit_code, exit_code_from, ChooseProfile, Ctx, ExecOptions, Manager, ProgressView,
+    ServerCapabilities,
 };
 use logging::Level;
 use rpc::{ProgressThrottler, Server};
@@ -117,11 +118,17 @@ struct AppErr {
 }
 
 fn main() {
-    let args: Vec<String> = std::env::args_os().skip(1).map(|s| s.to_string_lossy().into_owned()).collect();
+    let args: Vec<String> = std::env::args_os()
+        .skip(1)
+        .map(|s| s.to_string_lossy().into_owned())
+        .collect();
     if pre_help_or_version(&args) {
         return;
     }
-    let code = match tokio::runtime::Builder::new_multi_thread().enable_all().build() {
+    let code = match tokio::runtime::Builder::new_multi_thread()
+        .enable_all()
+        .build()
+    {
         Ok(rt) => rt.block_on(run(&args)),
         Err(e) => {
             eprintln!("odm: runtime: {e}");
@@ -183,7 +190,10 @@ async fn run_inner(argv: &[String]) -> Result<i32, AppErr> {
     // Leveled logger; a quiet session without --log degrades to a silent
     // engine log so the pacman bar is the only output.
     let level = logging::parse_level(&o.log_level).unwrap_or(Level::Info);
-    let logger = logging::new(level, &o.log_file).map_err(|e| AppErr { code: exit_code::EXIT_GENERAL, msg: e.to_string() })?;
+    let logger = logging::new(level, &o.log_file).map_err(|e| AppErr {
+        code: exit_code::EXIT_GENERAL,
+        msg: e.to_string(),
+    })?;
     let logger = Arc::new(logger);
     let silent_engine = o.quiet && o.log_file.is_empty();
     let logf: Option<download::LogFn> = if silent_engine {
@@ -201,10 +211,18 @@ async fn run_inner(argv: &[String]) -> Result<i32, AppErr> {
     }
 
     if o.urls.is_empty() {
-        return Err(AppErr { code: exit_code::EXIT_GENERAL, msg: "no URLs provided (pass URLs as args, -i <file>, or use --rpc)".into() });
+        return Err(AppErr {
+            code: exit_code::EXIT_GENERAL,
+            msg: "no URLs provided (pass URLs as args, -i <file>, or use --rpc)".into(),
+        });
     }
     if !o.out_file.is_empty() && o.urls.len() > 1 {
-        return Err(AppErr { code: exit_code::EXIT_GENERAL, msg: "--output/-o is only valid with a single URL (every task would write the same file)".into() });
+        return Err(AppErr {
+            code: exit_code::EXIT_GENERAL,
+            msg:
+                "--output/-o is only valid with a single URL (every task would write the same file)"
+                    .into(),
+        });
     }
 
     // Two identical URLs in a batch would write the same destination from two
@@ -221,7 +239,12 @@ async fn run_inner(argv: &[String]) -> Result<i32, AppErr> {
         }
         exec.checksum.clear();
     }
-    let mgr = Arc::new(Manager::new_manager(exec, logf.clone()).map_err(|e| AppErr { code: exit_code::EXIT_GENERAL, msg: e })?);
+    let mgr = Arc::new(
+        Manager::new_manager(exec, logf.clone()).map_err(|e| AppErr {
+            code: exit_code::EXIT_GENERAL,
+            msg: e,
+        })?,
+    );
 
     // Probe every URL up front (8 at a time) so the Balancer can reallocate
     // for files that don't support ranges, and the prompt knows their sizes.
@@ -242,16 +265,25 @@ async fn run_inner(argv: &[String]) -> Result<i32, AppErr> {
     let mut sizes: HashMap<String, i64> = HashMap::new();
     let mut probes: HashMap<String, transport::ProbeResult> = HashMap::new();
     while let Some(res) = set.join_next().await {
-        let (u, pr) = res.map_err(|e| AppErr { code: exit_code::EXIT_GENERAL, msg: e.to_string() })?;
+        let (u, pr) = res.map_err(|e| AppErr {
+            code: exit_code::EXIT_GENERAL,
+            msg: e.to_string(),
+        })?;
         match pr {
             Ok(pr) => {
-                files.push(FileInput { url: u.clone(), supports_range: pr.supports_range });
+                files.push(FileInput {
+                    url: u.clone(),
+                    supports_range: pr.supports_range,
+                });
                 sizes.insert(u.clone(), pr.total_size);
                 probes.insert(u, pr);
             }
             Err(e) => {
                 logger.warn(format_args!("probe failed for {u}: {e}"));
-                files.push(FileInput { url: u.clone(), supports_range: false });
+                files.push(FileInput {
+                    url: u.clone(),
+                    supports_range: false,
+                });
                 sizes.insert(u, -1);
             }
         }
@@ -263,8 +295,16 @@ async fn run_inner(argv: &[String]) -> Result<i32, AppErr> {
     // clamp, not wrap (a wrapped negative would fail validation instead of
     // producing the documented "above ceiling" warning).
     let i32_clamp = |v: i64| v.clamp(i32::MIN as i64, i32::MAX as i64) as i32;
-    let plan = scheduler::compute(i32_clamp(o.connections), &files, i32_clamp(o.jobs), i32_clamp(o.max_connection))
-        .map_err(|e| AppErr { code: exit_code::EXIT_GENERAL, msg: e })?;
+    let plan = scheduler::compute(
+        i32_clamp(o.connections),
+        &files,
+        i32_clamp(o.jobs),
+        i32_clamp(o.max_connection),
+    )
+    .map_err(|e| AppErr {
+        code: exit_code::EXIT_GENERAL,
+        msg: e,
+    })?;
     if !plan.warning.is_empty() {
         logger.warn(format_args!("{}", plan.warning));
     }
@@ -294,17 +334,22 @@ async fn run_inner(argv: &[String]) -> Result<i32, AppErr> {
     if !o.yes && !o.quiet {
         let ok = confirm_plan(&o, &plan, &sizes, &profiles, &reasons, &mgr)?;
         if !ok {
-            return Err(AppErr { code: exit_code::EXIT_CANCELLED, msg: "cancelled by user".into() });
+            return Err(AppErr {
+                code: exit_code::EXIT_CANCELLED,
+                msg: "cancelled by user".into(),
+            });
         }
     }
 
     // Progress renderer + snapshot channels. The scheduler's ProgressCB pushes
     // into them; RunLoop redraws at ~100ms and owns the final frame.
-    let renderer = Arc::new(if std::io::stdout().is_terminal() || !std::io::stderr().is_terminal() {
-        Renderer::new_stdout(o.quiet)
-    } else {
-        Renderer::new_stderr(o.quiet)
-    });
+    let renderer = Arc::new(
+        if std::io::stdout().is_terminal() || !std::io::stderr().is_terminal() {
+            Renderer::new_stdout(o.quiet)
+        } else {
+            Renderer::new_stderr(o.quiet)
+        },
+    );
     if renderer.live() {
         logger.set_output(Some(Box::new(renderer.interject_writer())));
     }
@@ -347,7 +392,16 @@ async fn run_inner(argv: &[String]) -> Result<i32, AppErr> {
     let (ui_done_tx, ui_done_rx) = oneshot::channel();
     let rl = renderer.clone();
     let uctx = ui_ctx.clone();
-    tokio::spawn(async move { rl.run_loop(&uctx, Duration::from_millis(100), snap_rx, qsnap_rx, ui_done_tx).await });
+    tokio::spawn(async move {
+        rl.run_loop(
+            &uctx,
+            Duration::from_millis(100),
+            snap_rx,
+            qsnap_rx,
+            ui_done_tx,
+        )
+        .await
+    });
 
     // SIGWINCH: re-render on the very next frame instead of waiting 100ms.
     #[cfg(unix)]
@@ -380,7 +434,13 @@ async fn run_inner(argv: &[String]) -> Result<i32, AppErr> {
     };
     print_summary(succeeded as usize, failed as usize, urls.len(), cancelled);
     if let Some(s) = &session {
-        write_session_summary(s, "summary", succeeded as usize, failed as usize, urls.len());
+        write_session_summary(
+            s,
+            "summary",
+            succeeded as usize,
+            failed as usize,
+            urls.len(),
+        );
     }
     Ok(code)
 }
@@ -392,7 +452,12 @@ async fn run_rpc(o: &config::Options, logf: Option<download::LogFn>) -> Result<i
     // The -o override only makes sense for one-shot: every addUri task would
     // otherwise write to the SAME file.
     exec.out_file.clear();
-    let mgr = Arc::new(Manager::new_manager(exec, logf.clone()).map_err(|e| AppErr { code: exit_code::EXIT_GENERAL, msg: e })?);
+    let mgr = Arc::new(
+        Manager::new_manager(exec, logf.clone()).map_err(|e| AppErr {
+            code: exit_code::EXIT_GENERAL,
+            msg: e,
+        })?,
+    );
     let slots = o.connections.max(1) as i32;
     let bc = rpc::Broadcaster::new();
     let throttler = ProgressThrottler::new(bc.clone());
@@ -428,9 +493,18 @@ async fn run_rpc(o: &config::Options, logf: Option<download::LogFn>) -> Result<i
         sig_daemon.signal_stop();
     });
 
-    let host = if o.rpc_listen_all { "0.0.0.0" } else { "127.0.0.1" };
+    let host = if o.rpc_listen_all {
+        "0.0.0.0"
+    } else {
+        "127.0.0.1"
+    };
     let addr = format!("{host}:{}", o.rpc_port);
-    let listener = tokio::net::TcpListener::bind(&addr).await.map_err(|e| AppErr { code: exit_code::EXIT_GENERAL, msg: e.to_string() })?;
+    let listener = tokio::net::TcpListener::bind(&addr)
+        .await
+        .map_err(|e| AppErr {
+            code: exit_code::EXIT_GENERAL,
+            msg: e.to_string(),
+        })?;
     let app: Router = srv.routes();
     let signalled = ctx.clone();
     let tls = !o.rpc_tls_cert.is_empty() && !o.rpc_tls_key.is_empty();
@@ -438,10 +512,17 @@ async fn run_rpc(o: &config::Options, logf: Option<download::LogFn>) -> Result<i
         // axum-server uses rustls' process-default provider; install one so
         // ServerConfig::builder() cannot panic with tls-rustls-no-provider.
         let _ = rustls::crypto::ring::default_provider().install_default();
-        let cfg = axum_server::tls_rustls::RustlsConfig::from_pem_file(&o.rpc_tls_cert, &o.rpc_tls_key)
-            .await
-            .map_err(|e| AppErr { code: exit_code::EXIT_GENERAL, msg: format!("rpc TLS: {e}") })?;
-        let std_listener = listener.into_std().map_err(|e| AppErr { code: exit_code::EXIT_GENERAL, msg: e.to_string() })?;
+        let cfg =
+            axum_server::tls_rustls::RustlsConfig::from_pem_file(&o.rpc_tls_cert, &o.rpc_tls_key)
+                .await
+                .map_err(|e| AppErr {
+                    code: exit_code::EXIT_GENERAL,
+                    msg: format!("rpc TLS: {e}"),
+                })?;
+        let std_listener = listener.into_std().map_err(|e| AppErr {
+            code: exit_code::EXIT_GENERAL,
+            msg: e.to_string(),
+        })?;
         let handle = axum_server::Handle::new();
         let (shutdown, sig, h) = (shutdown_rx, signalled.clone(), handle.clone());
         tokio::spawn(async move {
@@ -452,11 +533,17 @@ async fn run_rpc(o: &config::Options, logf: Option<download::LogFn>) -> Result<i
             h.graceful_shutdown(None);
         });
         axum_server::from_tcp_rustls(std_listener, cfg)
-            .map_err(|e| AppErr { code: exit_code::EXIT_GENERAL, msg: e.to_string() })?
+            .map_err(|e| AppErr {
+                code: exit_code::EXIT_GENERAL,
+                msg: e.to_string(),
+            })?
             .handle(handle)
             .serve(app.into_make_service())
             .await
-            .map_err(|e| AppErr { code: exit_code::EXIT_GENERAL, msg: e.to_string() })?;
+            .map_err(|e| AppErr {
+                code: exit_code::EXIT_GENERAL,
+                msg: e.to_string(),
+            })?;
     } else {
         axum::serve(listener, app)
             .with_graceful_shutdown(async move {
@@ -466,7 +553,10 @@ async fn run_rpc(o: &config::Options, logf: Option<download::LogFn>) -> Result<i
                 }
             })
             .await
-            .map_err(|e| AppErr { code: exit_code::EXIT_GENERAL, msg: e.to_string() })?;
+            .map_err(|e| AppErr {
+                code: exit_code::EXIT_GENERAL,
+                msg: e.to_string(),
+            })?;
     }
     daemon.stop();
     // A ^C/SIGTERM is reported as cancelled (4), not success — Go's runRPC
@@ -480,15 +570,24 @@ async fn run_rpc(o: &config::Options, logf: Option<download::LogFn>) -> Result<i
 
 fn dedupe(urls: &[String]) -> Vec<String> {
     let mut seen = std::collections::HashSet::new();
-    urls.iter().filter(|u| seen.insert((*u).clone())).cloned().collect()
+    urls.iter()
+        .filter(|u| seen.insert((*u).clone()))
+        .cloned()
+        .collect()
 }
 
 // The Go bridge joins dir + out_file, so an absolute -o must be split first.
 fn split_absolute_output(out_file: &str, dir: &str) -> (String, String) {
     let p = std::path::Path::new(out_file);
     if p.is_absolute() {
-        let name = p.file_name().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
-        let parent = p.parent().map(|s| s.to_string_lossy().into_owned()).unwrap_or_default();
+        let name = p
+            .file_name()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
+        let parent = p
+            .parent()
+            .map(|s| s.to_string_lossy().into_owned())
+            .unwrap_or_default();
         (name, parent)
     } else {
         (out_file.to_string(), dir.to_string())
@@ -496,18 +595,33 @@ fn split_absolute_output(out_file: &str, dir: &str) -> (String, String) {
 }
 
 fn build_exec_options(o: &config::Options) -> Result<ExecOptions, AppErr> {
-    let err = |msg: String| AppErr { code: exit_code::EXIT_GENERAL, msg };
+    let err = |msg: String| AppErr {
+        code: exit_code::EXIT_GENERAL,
+        msg,
+    };
     let chunk = parse_chunk_size(&o.chunk_size).map_err(err)?;
     let min_split = parse_chunk_size(&o.min_split_size).map_err(|e| AppErr {
         code: exit_code::EXIT_GENERAL,
-        msg: format!("--min-split-size {}: {e}", ratelimit::go_quote(&o.min_split_size)),
+        msg: format!(
+            "--min-split-size {}: {e}",
+            ratelimit::go_quote(&o.min_split_size)
+        ),
     })?;
     let dir = if o.dir.is_empty() {
-        std::env::current_dir().map_err(|e| err(e.to_string()))?.to_string_lossy().into_owned()
+        std::env::current_dir()
+            .map_err(|e| err(e.to_string()))?
+            .to_string_lossy()
+            .into_owned()
     } else {
         o.dir.clone()
     };
-    let collision = if o.auto_rename { "rename" } else if o.skip_existing { "skip" } else { "" };
+    let collision = if o.auto_rename {
+        "rename"
+    } else if o.skip_existing {
+        "skip"
+    } else {
+        ""
+    };
     Ok(ExecOptions {
         dir,
         out_file: o.out_file.clone(),
@@ -541,7 +655,8 @@ fn parse_chunk_size(s: &str) -> Result<i64, String> {
     if s.is_empty() {
         return Ok(4 * 1024 * 1024);
     }
-    let n = ratelimit::parse_rate(s).map_err(|e| format!("--chunk-size {}: {e}", ratelimit::go_quote(s)))?;
+    let n = ratelimit::parse_rate(s)
+        .map_err(|e| format!("--chunk-size {}: {e}", ratelimit::go_quote(s)))?;
     if n < 1024 {
         return Err(format!("--chunk-size must be at least 1 KiB, got {n}"));
     }
@@ -584,9 +699,17 @@ fn print_dry_run(plan: &Plan, sizes: &HashMap<String, i64>) {
         }
     }
     if known == all.len() && !all.is_empty() {
-        println!("would download {} file(s), total {}", all.len(), format_file_size(total));
+        println!(
+            "would download {} file(s), total {}",
+            all.len(),
+            format_file_size(total)
+        );
     } else {
-        println!("would download {} file(s), total unknown ({known}/{} sized)", all.len(), all.len());
+        println!(
+            "would download {} file(s), total unknown ({known}/{} sized)",
+            all.len(),
+            all.len()
+        );
     }
     let mode = if all.len() == 1 { "A" } else { "batch" };
     print!("balancer mode {mode}: {} parallel", plan.parallel.len());
@@ -599,8 +722,19 @@ fn print_dry_run(plan: &Plan, sizes: &HashMap<String, i64>) {
             Some(s) if *s >= 0 => format_file_size(*s),
             _ => "?".to_string(),
         };
-        let queue = if i >= plan.parallel.len() { " [queued]" } else { "" };
-        println!("  [{}] x{}  {:<10} {}{}", i + 1, a.connections, size, short_name(&a.url), queue);
+        let queue = if i >= plan.parallel.len() {
+            " [queued]"
+        } else {
+            ""
+        };
+        println!(
+            "  [{}] x{}  {:<10} {}{}",
+            i + 1,
+            a.connections,
+            size,
+            short_name(&a.url),
+            queue
+        );
     }
     if !plan.warning.is_empty() {
         println!("note: {}", plan.warning);
@@ -635,17 +769,44 @@ fn confirm_plan(
         let name = mgr.resolve_dest(url);
         let disp = short_name(&name);
         let (profile, reason) = if o.profile == "smart" {
-            (profiles.get(url).cloned().unwrap_or_default(), reasons.get(url).cloned().unwrap_or_default())
+            (
+                profiles.get(url).cloned().unwrap_or_default(),
+                reasons.get(url).cloned().unwrap_or_default(),
+            )
         } else {
             (String::new(), String::new())
         };
-        return confirm_single(&mut inp, &mut *out, &disp, &name, sizes.get(url).copied().unwrap_or(-1), conns, &profile, &reason, use_color)
-            .map_err(|e| AppErr { code: exit_code::EXIT_GENERAL, msg: e.to_string() });
+        return confirm_single(
+            &mut inp,
+            &mut *out,
+            &disp,
+            &name,
+            sizes.get(url).copied().unwrap_or(-1),
+            conns,
+            &profile,
+            &reason,
+            use_color,
+        )
+        .map_err(|e| AppErr {
+            code: exit_code::EXIT_GENERAL,
+            msg: e.to_string(),
+        });
     }
     let rows = ui::rows_from_plan(plan, sizes, profiles, reasons, o.profile == "smart");
     let conns_per_file = plan.parallel.first().map(|a| a.connections).unwrap_or(1);
-    confirm_batch(&mut inp, &mut *out, &rows, conns_per_file, plan.parallel.len(), o.urls.len(), use_color)
-        .map_err(|e| AppErr { code: exit_code::EXIT_GENERAL, msg: e.to_string() })
+    confirm_batch(
+        &mut inp,
+        &mut *out,
+        &rows,
+        conns_per_file,
+        plan.parallel.len(),
+        o.urls.len(),
+        use_color,
+    )
+    .map_err(|e| AppErr {
+        code: exit_code::EXIT_GENERAL,
+        msg: e.to_string(),
+    })
 }
 
 fn open_session_log(path: &str) -> Result<Option<Arc<Mutex<std::fs::File>>>, AppErr> {
@@ -696,9 +857,19 @@ fn write_session_views(
     }
 }
 
-fn write_session_summary(file: &Arc<Mutex<std::fs::File>>, event: &str, succeeded: usize, failed: usize, total: usize) {
+fn write_session_summary(
+    file: &Arc<Mutex<std::fs::File>>,
+    event: &str,
+    succeeded: usize,
+    failed: usize,
+    total: usize,
+) {
     let mut f = file.lock().unwrap();
-    let _ = writeln!(f, "{}", json!({"event": event, "succeeded": succeeded, "failed": failed, "total": total}));
+    let _ = writeln!(
+        f,
+        "{}",
+        json!({"event": event, "succeeded": succeeded, "failed": failed, "total": total})
+    );
 }
 
 fn print_summary(succeeded: usize, failed: usize, total: usize, cancelled: bool) {
@@ -712,7 +883,10 @@ fn print_summary(succeeded: usize, failed: usize, total: usize, cancelled: bool)
     if cancelled {
         let _ = writeln!(out, "\nodm: cancelled — {succeeded}/{total} files done; partial progress kept, re-run with --continue to resume");
     } else {
-        let _ = writeln!(out, "\nodm: {succeeded}/{total} files succeeded ({failed} failed)");
+        let _ = writeln!(
+            out,
+            "\nodm: {succeeded}/{total} files succeeded ({failed} failed)"
+        );
     }
 }
 
@@ -824,7 +998,10 @@ mod tests {
 
     #[test]
     fn dedupe_keeps_first_seen_order() {
-        assert_eq!(dedupe(&["b".into(), "a".into(), "b".into()]), vec!["b", "a"]);
+        assert_eq!(
+            dedupe(&["b".into(), "a".into(), "b".into()]),
+            vec!["b", "a"]
+        );
     }
 
     #[test]
@@ -850,7 +1027,12 @@ mod tests {
         let dir = std::env::temp_dir().join(format!("odm-session-{}", std::process::id()));
         std::fs::create_dir_all(&dir).unwrap();
         let path = dir.join("session.log");
-        let f = OpenOptions::new().write(true).create(true).truncate(true).open(&path).unwrap();
+        let f = OpenOptions::new()
+            .write(true)
+            .create(true)
+            .truncate(true)
+            .open(&path)
+            .unwrap();
         let file = Arc::new(Mutex::new(f));
         let v = ProgressView {
             id: "t1".into(),
@@ -876,7 +1058,12 @@ mod tests {
         let text = std::fs::read_to_string(&path).unwrap();
         let states: Vec<String> = text
             .lines()
-            .map(|l| serde_json::from_str::<serde_json::Value>(l).unwrap()["state"].as_str().unwrap().to_string())
+            .map(|l| {
+                serde_json::from_str::<serde_json::Value>(l).unwrap()["state"]
+                    .as_str()
+                    .unwrap()
+                    .to_string()
+            })
             .collect();
         assert_eq!(states, vec!["downloading", "downloading", "completed"]);
     }

@@ -7,14 +7,22 @@ use std::sync::Arc;
 use crate::chunkqueue::{ChunkQueue, StaticQueue, WorkQueue};
 use crate::engine::{aria_split, Engine};
 use crate::smart::{choose_profile, ServerCapabilities};
-use crate::task::{derive_filename, flatten_filename, format_seg_size, size_or_unknown, Error, Sink, Task, TaskState, Ctx};
+use crate::task::{
+    derive_filename, flatten_filename, format_seg_size, size_or_unknown, Ctx, Error, Sink, Task,
+    TaskState,
+};
 use crate::task_filename::unique_name;
 use std::collections::HashSet;
 
 impl Task {
     /// `start` runs Probe → open file → start workers. Blocks until the task
     /// finishes (completed or errored) or ctx is cancelled.
-    pub async fn start(self: &Arc<Self>, parent_ctx: &Ctx, mut conns: i32, progress_sink: Option<Sink>) -> Result<(), Error> {
+    pub async fn start(
+        self: &Arc<Self>,
+        parent_ctx: &Ctx,
+        mut conns: i32,
+        progress_sink: Option<Sink>,
+    ) -> Result<(), Error> {
         let ctx = Ctx::with_parent(parent_ctx);
         self.cancel_ctx.lock().unwrap().replace(ctx.clone());
         self.base_ctx.lock().unwrap().replace(ctx.clone());
@@ -58,7 +66,10 @@ impl Task {
             match self.fetch_checksum_spec(&ctx).await {
                 Ok(spec) => {
                     self.options().checksum = spec.clone();
-                    self.logf("info", format!("checksum from {}: {}", self.options().checksum_url, spec));
+                    self.logf(
+                        "info",
+                        format!("checksum from {}: {}", self.options().checksum_url, spec),
+                    );
                 }
                 Err(e) => {
                     self.set_state(TaskState::Error);
@@ -73,7 +84,11 @@ impl Task {
         if self.options().profile == "smart" {
             let per_file = {
                 let c = self.conns.load(Ordering::SeqCst);
-                if c >= 1 { c } else { conns }
+                if c >= 1 {
+                    c
+                } else {
+                    conns
+                }
             };
             let h2c = self.h2_client.lock().unwrap().clone();
             let h2_ready = match h2c.as_ref() {
@@ -87,7 +102,10 @@ impl Task {
                 http2_ready: h2_ready,
                 conns: per_file,
             });
-            self.logf("info", format!("smart profile: chose {profile:?} ({reason})"));
+            self.logf(
+                "info",
+                format!("smart profile: chose {profile:?} ({reason})"),
+            );
             self.options().profile = profile.to_string();
         }
 
@@ -114,19 +132,31 @@ impl Task {
         if out_name.is_empty() {
             out_name = "download.bin".to_string();
         }
-        *self.out_path.lock().unwrap() = Path::new(&dir).join(&out_name).to_string_lossy().into_owned();
+        *self.out_path.lock().unwrap() = Path::new(&dir)
+            .join(&out_name)
+            .to_string_lossy()
+            .into_owned();
 
         // Collision policy — applies only when this run is NOT resuming.
         let resumable = {
-            self.options().continue_ && storage::load_control(&self.out_path.lock().unwrap()).is_ok()
+            self.options().continue_
+                && storage::load_control(&self.out_path.lock().unwrap()).is_ok()
         };
         if !resumable {
             match self.options().collision.as_str() {
                 "skip" => {
-                    let st = std::fs::metadata(&self.out_path.lock().unwrap().clone()).ok().filter(|m| m.is_file());
+                    let st = std::fs::metadata(&self.out_path.lock().unwrap().clone())
+                        .ok()
+                        .filter(|m| m.is_file());
                     if let Some(st) = st {
                         if pr.total_size > 0 && st.len() == pr.total_size as u64 {
-                            self.logf("info", format!("skipping {out_name}: already downloaded ({} bytes)", st.len()));
+                            self.logf(
+                                "info",
+                                format!(
+                                    "skipping {out_name}: already downloaded ({} bytes)",
+                                    st.len()
+                                ),
+                            );
                             self.bytes_done.store(st.len() as i64, Ordering::SeqCst);
                             self.set_state(TaskState::Completed);
                             self.emit_final(progress_sink.clone());
@@ -152,7 +182,10 @@ impl Task {
                         // open_for_write below reuses the local `out_name`; if
                         // it stays the old name the rename is immediately undone.
                         out_name = new_name;
-                        *self.out_path.lock().unwrap() = Path::new(&dir).join(&out_name).to_string_lossy().into_owned();
+                        *self.out_path.lock().unwrap() = Path::new(&dir)
+                            .join(&out_name)
+                            .to_string_lossy()
+                            .into_owned();
                     }
                 }
                 _ => {}
@@ -179,15 +212,27 @@ impl Task {
             let (n, seg) = aria_split(qs, opts_split, opts_min_split);
             effective = seg;
             self.aria_split.store(n, Ordering::SeqCst);
-            self.logf("info", format!("aria2c profile: {n} segments of ~{} each", format_seg_size(seg)));
+            self.logf(
+                "info",
+                format!(
+                    "aria2c profile: {n} segments of ~{} each",
+                    format_seg_size(seg)
+                ),
+            );
         }
         if is_both && qs > 0 && qs < 4 * 1024 * 1024 {
             is_both = false;
-            self.logf("info", "both profile: file < 4 MiB, using single-region odm engine");
+            self.logf(
+                "info",
+                "both profile: file < 4 MiB, using single-region odm engine",
+            );
         }
         if is_both && qs > 0 && conns < 2 {
             is_both = false;
-            self.logf("info", format!("both profile: {conns} connection(s), using single-region odm engine"));
+            self.logf(
+                "info",
+                format!("both profile: {conns} connection(s), using single-region odm engine"),
+            );
         }
         let mut split_at: i64 = 0;
         if is_both && qs > 0 {
@@ -199,8 +244,10 @@ impl Task {
             let (n2, _) = aria_split(qs - mid, opts_split, opts_min_split);
             let q1: Arc<dyn WorkQueue> = Arc::new(ChunkQueue::new(mid, opts_chunk_size));
             let q2: Arc<dyn WorkQueue> = Arc::new(StaticQueue::new(qs - mid, n2));
-            *self.engines.lock().unwrap() =
-                vec![Engine::new(q1, self.client.clone(), 0), Engine::new(q2, self.engine_client(true), mid)];
+            *self.engines.lock().unwrap() = vec![
+                Engine::new(q1, self.client.clone(), 0),
+                Engine::new(q2, self.engine_client(true), mid),
+            ];
             self.aria_split.store(n2, Ordering::SeqCst);
             self.logf(
                 "info",
@@ -213,7 +260,10 @@ impl Task {
             let engines = self.engines.lock().unwrap();
             q = engines.first().map(|e| e.q.clone());
         } else if is_aria && qs > 0 {
-            q = Some(Arc::new(StaticQueue::new(qs, self.aria_split.load(Ordering::SeqCst))));
+            q = Some(Arc::new(StaticQueue::new(
+                qs,
+                self.aria_split.load(Ordering::SeqCst),
+            )));
         } else {
             q = Some(Arc::new(ChunkQueue::new(qs, effective)));
         }
@@ -225,7 +275,9 @@ impl Task {
         if self.options().continue_ {
             if let Ok(cf) = storage::load_control(&self.out_path.lock().unwrap()) {
                 control_file = Some(cf.clone());
-                let etag_changed = cf.etag.is_some() && !pr.etag.is_empty() && cf.etag.as_deref() != Some(pr.etag.as_str());
+                let etag_changed = cf.etag.is_some()
+                    && !pr.etag.is_empty()
+                    && cf.etag.as_deref() != Some(pr.etag.as_str());
                 let layout_match = cf.total_size == pr.total_size
                     && cf.chunk_size == effective
                     && (cf.profile.as_deref().unwrap_or("").is_empty()
@@ -235,7 +287,11 @@ impl Task {
                 if etag_changed {
                     self.logf(
                         "warn",
-                        format!("ETag changed ({} → {}), re-downloading from scratch", cf.etag.clone().unwrap_or_default(), pr.etag),
+                        format!(
+                            "ETag changed ({} → {}), re-downloading from scratch",
+                            cf.etag.clone().unwrap_or_default(),
+                            pr.etag
+                        ),
                     );
                 } else if layout_match {
                     let mut ok = false;
@@ -273,20 +329,30 @@ impl Task {
                         *self.resume_etag.lock().unwrap() = cf.etag.clone().unwrap_or_default();
                         self.bytes_done.store(already_done, Ordering::SeqCst);
                         self.restore_chunk_hashes(&cf);
-                        self.logf("info", format!("resuming {out_name}: {already_done} bytes already written"));
+                        self.logf(
+                            "info",
+                            format!("resuming {out_name}: {already_done} bytes already written"),
+                        );
                     }
                 }
             }
         }
 
-        let disk = storage::File::open_for_write(&dir, &out_name, pr.total_size).map_err(Error::from)?;
-        *self.out_path.lock().unwrap() = Path::new(&dir).join(&out_name).to_string_lossy().into_owned();
+        let disk =
+            storage::File::open_for_write(&dir, &out_name, pr.total_size).map_err(Error::from)?;
+        *self.out_path.lock().unwrap() = Path::new(&dir)
+            .join(&out_name)
+            .to_string_lossy()
+            .into_owned();
         *self.disk.lock().unwrap() = Some(Arc::new(disk));
 
         // Resume integrity check.
         if already_done > 0 {
             if let Err(e) = self.verify_resumed_data(&ctx, control_file.as_ref()).await {
-                self.logf("warn", format!("resume integrity check failed ({e}) — re-downloading from scratch"));
+                self.logf(
+                    "warn",
+                    format!("resume integrity check failed ({e}) — re-downloading from scratch"),
+                );
                 already_done = 0;
                 self.bytes_done.store(0, Ordering::SeqCst);
                 self.clear_chunk_hashes();
@@ -295,11 +361,16 @@ impl Task {
                     let (n2, _) = aria_split(qs - mid, opts_split, opts_min_split);
                     let q1: Arc<dyn WorkQueue> = Arc::new(ChunkQueue::new(mid, opts_chunk_size));
                     let q2: Arc<dyn WorkQueue> = Arc::new(StaticQueue::new(qs - mid, n2));
-                    *self.engines.lock().unwrap() =
-                        vec![Engine::new(q1, self.client.clone(), 0), Engine::new(q2, self.engine_client(true), mid)];
+                    *self.engines.lock().unwrap() = vec![
+                        Engine::new(q1, self.client.clone(), 0),
+                        Engine::new(q2, self.engine_client(true), mid),
+                    ];
                     *self.queue.lock().unwrap() = engines_first_queue(self);
                 } else if is_aria && qs > 0 {
-                    *self.queue.lock().unwrap() = Some(Arc::new(StaticQueue::new(qs, self.aria_split.load(Ordering::SeqCst))));
+                    *self.queue.lock().unwrap() = Some(Arc::new(StaticQueue::new(
+                        qs,
+                        self.aria_split.load(Ordering::SeqCst),
+                    )));
                 } else {
                     *self.queue.lock().unwrap() = Some(Arc::new(ChunkQueue::new(qs, effective)));
                 }
@@ -338,7 +409,9 @@ impl Task {
         // aria2c profile: cap workers at split count / MaxConnPerServer.
         let mut worker_count = conns;
         if is_aria {
-            if self.aria_split.load(Ordering::SeqCst) > 0 && (worker_count as i64) > self.aria_split.load(Ordering::SeqCst) {
+            if self.aria_split.load(Ordering::SeqCst) > 0
+                && (worker_count as i64) > self.aria_split.load(Ordering::SeqCst)
+            {
                 worker_count = self.aria_split.load(Ordering::SeqCst) as i32;
             }
             let mcps = self.options().max_conn_per_server;
@@ -391,7 +464,9 @@ impl Task {
             let e = self.errors.load(Ordering::SeqCst);
             let b = self.bytes_done.load(Ordering::SeqCst);
             let t = self.total_or_done();
-            return Err(Error::msg(format!("task failed: {e} chunk errors, {b}/{t} bytes")));
+            return Err(Error::msg(format!(
+                "task failed: {e} chunk errors, {b}/{t} bytes"
+            )));
         }
         self.set_state(TaskState::Completed);
         if let Err(e) = self.verify_checksum() {
@@ -470,7 +545,14 @@ mod tests {
             checksum: format!("sha256:{}", "0".repeat(64)),
             ..Default::default()
         };
-        let t = Task::new("odm-2".into(), "http://127.0.0.1:1/f.bin", opts, client(), limiter(), None);
+        let t = Task::new(
+            "odm-2".into(),
+            "http://127.0.0.1:1/f.bin",
+            opts,
+            client(),
+            limiter(),
+            None,
+        );
         *t.probe.lock().unwrap() = Some(transport::ProbeResult {
             final_url: "http://127.0.0.1:1/f.bin".into(),
             filename: "f.bin".into(),
@@ -497,7 +579,14 @@ mod tests {
             collision: "rename".into(),
             ..Default::default()
         };
-        let t = Task::new("odm-3".into(), "http://127.0.0.1:1/file.bin", opts, client(), limiter(), None);
+        let t = Task::new(
+            "odm-3".into(),
+            "http://127.0.0.1:1/file.bin",
+            opts,
+            client(),
+            limiter(),
+            None,
+        );
         *t.probe.lock().unwrap() = Some(transport::ProbeResult {
             final_url: "http://127.0.0.1:1/file.bin".into(),
             filename: "file.bin".into(),
@@ -507,7 +596,10 @@ mod tests {
 
         // conns=0 → no workers/network; the renamed file is still opened.
         let _ = t.start(&Ctx::new(), 0, None).await;
-        assert!(dir.join("file.1.bin").exists(), "expected renamed output file.1.bin");
+        assert!(
+            dir.join("file.1.bin").exists(),
+            "expected renamed output file.1.bin"
+        );
         assert_eq!(std::fs::read(&original).unwrap(), b"original");
     }
 }

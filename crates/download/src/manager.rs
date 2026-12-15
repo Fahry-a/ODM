@@ -62,7 +62,10 @@ const MAX_TRACKED_TASKS: usize = 1000;
 impl Manager {
     /// `new_manager` builds a Manager. The underlying transport + limiter are
     /// constructed here so one pool spans the whole batch.
-    pub fn new_manager(opts: ExecOptions, logf: Option<crate::task::LogFn>) -> Result<Manager, String> {
+    pub fn new_manager(
+        opts: ExecOptions,
+        logf: Option<crate::task::LogFn>,
+    ) -> Result<Manager, String> {
         let cli = transport::new_client(transport::ClientConfig {
             user_agent: opts.user_agent.clone(),
             headers: opts.headers.clone(),
@@ -132,7 +135,11 @@ impl Manager {
     pub fn new_task(&self, url: &str) -> Result<(Arc<Task>, i32), Error> {
         let id = format!("odm-{:03}", self.next_id.fetch_add(1, Ordering::SeqCst) + 1);
         let conns = self.opts.connections;
-        let profile = if self.opts.profile.is_empty() { "odm" } else { self.opts.profile.as_str() };
+        let profile = if self.opts.profile.is_empty() {
+            "odm"
+        } else {
+            self.opts.profile.as_str()
+        };
         let t = Task::new(
             id.clone(),
             url,
@@ -198,12 +205,18 @@ impl Manager {
         let mut name = self.opts.out_file.clone();
         if name.is_empty() {
             let u = url.split('?').next().unwrap_or(url);
-            name = Path::new(u).file_name().map(|n| n.to_string_lossy().into_owned()).unwrap_or_default();
+            name = Path::new(u)
+                .file_name()
+                .map(|n| n.to_string_lossy().into_owned())
+                .unwrap_or_default();
             if name.is_empty() || name == "." || name == "/" {
                 name = "download.bin".to_string();
             }
         }
-        Path::new(&self.opts.dir).join(name).to_string_lossy().into_owned()
+        Path::new(&self.opts.dir)
+            .join(name)
+            .to_string_lossy()
+            .into_owned()
     }
 }
 
@@ -214,7 +227,12 @@ fn drop_terminal_tasks(m: &mut HashMap<TaskID, Arc<Task>>, n: usize) {
     }
     let mut ids: Vec<(i64, TaskID)> = m
         .iter()
-        .filter(|(_, t)| matches!(t.state(), crate::task::TaskState::Completed | crate::task::TaskState::Error))
+        .filter(|(_, t)| {
+            matches!(
+                t.state(),
+                crate::task::TaskState::Completed | crate::task::TaskState::Error
+            )
+        })
         .map(|(id, _)| {
             let num = id
                 .strip_prefix("odm-")
@@ -271,7 +289,9 @@ pub fn verify_checksum(path: &str, algo: &str, expect_hex: &str) -> Result<(), E
     };
     // Go uses strings.EqualFold(got, strings.TrimSpace(expectHex)).
     if !got.eq_ignore_ascii_case(expect_hex.trim()) {
-        return Err(Error::msg(format!("checksum mismatch: got {got} want {expect_hex}")));
+        return Err(Error::msg(format!(
+            "checksum mismatch: got {got} want {expect_hex}"
+        )));
     }
     Ok(())
 }

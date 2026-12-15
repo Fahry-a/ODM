@@ -101,6 +101,19 @@ workarounds — verify on a device before removing any of them:
   write lock. Per-chunk SHA-256 in `.odm` is required for resume integrity
   parity with the former Go implementation.
 
+## Dependency changes
+
+When adding or updating a dependency:
+
+1. Check whether the crate renamed itself or moved/renamed APIs between versions
+   (crate renames, module paths, re-exports) before touching call sites.
+2. Read the crate's docs for the exact version being pinned (docs.rs) — don't guess the API.
+3. Search the official upgrade/migration guide or changelog first, then update call sites.
+
+Regenerate `Cargo.lock` with the change: CI and `--locked` builds fail otherwise.
+Check the crate also builds on all six release targets, especially 32-bit musl
+(see Termux / 32-bit ARM invariants) — host build alone is not enough.
+
 ## Releases
 
 Automated: push a version bump to `main` → `auto-tag.yml` validates/versions →

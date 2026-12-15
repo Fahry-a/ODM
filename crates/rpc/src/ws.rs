@@ -10,8 +10,8 @@ use std::time::Duration;
 use axum::extract::ws::{Message, WebSocket};
 use bytes::Bytes;
 use futures_util::{SinkExt, StreamExt};
-use tokio::sync::mpsc::{self, Receiver, Sender};
 use tokio::sync::mpsc::error::TrySendError;
+use tokio::sync::mpsc::{self, Receiver, Sender};
 use tokio::time::{sleep_until, Instant, MissedTickBehavior};
 
 use crate::types::Event;
@@ -31,7 +31,10 @@ pub struct Broadcaster {
 
 impl Broadcaster {
     pub fn new() -> Arc<Broadcaster> {
-        Arc::new(Broadcaster { subs: Mutex::new(HashMap::new()), next_id: AtomicU64::new(1) })
+        Arc::new(Broadcaster {
+            subs: Mutex::new(HashMap::new()),
+            next_id: AtomicU64::new(1),
+        })
     }
 
     /// `register` — attaches a new subscriber and returns its id plus the
@@ -120,7 +123,10 @@ mod tests {
     fn broadcast_without_subscribers_is_a_noop() {
         let bc = Broadcaster::new();
         assert_eq!(bc.subscriber_count(), 0);
-        bc.broadcast(Event { method: "onDownloadStart".into(), params: json!("x") });
+        bc.broadcast(Event {
+            method: "onDownloadStart".into(),
+            params: json!("x"),
+        });
         assert_eq!(bc.subscriber_count(), 0);
     }
 
@@ -129,7 +135,10 @@ mod tests {
         let bc = Broadcaster::new();
         let (id, mut rx) = bc.register();
         assert_eq!(bc.subscriber_count(), 1);
-        bc.broadcast(Event { method: "onDownloadStart".into(), params: json!({"goid": "odm-1"}) });
+        bc.broadcast(Event {
+            method: "onDownloadStart".into(),
+            params: json!({"goid": "odm-1"}),
+        });
         let ev = rx.recv().await.unwrap();
         assert_eq!(ev.method, "onDownloadStart");
         assert_eq!(ev.params["goid"], json!("odm-1"));
@@ -142,7 +151,10 @@ mod tests {
         let bc = Broadcaster::new();
         let (id, _rx) = bc.register();
         for i in 0..(WS_SUB_BUFFER + 4) {
-            bc.broadcast(Event { method: format!("onTick{i}"), params: json!(null) });
+            bc.broadcast(Event {
+                method: format!("onTick{i}"),
+                params: json!(null),
+            });
         }
         // The receiver is still alive, so the subscriber must not be pruned
         // even though its buffer overflowed.

@@ -45,7 +45,11 @@ pub struct ScheduledTask {
 
 impl ScheduledTask {
     pub fn new(task: Arc<Task>, conns: i32) -> ScheduledTask {
-        ScheduledTask { task, conns, counted: Arc::new(AtomicBool::new(false)) }
+        ScheduledTask {
+            task,
+            conns,
+            counted: Arc::new(AtomicBool::new(false)),
+        }
     }
     pub fn set_counted(&self) {
         self.counted.store(true, Ordering::SeqCst);
@@ -64,7 +68,10 @@ struct Wg {
 
 impl Wg {
     fn new() -> Wg {
-        Wg { count: Mutex::new(0), cv: std::sync::Condvar::new() }
+        Wg {
+            count: Mutex::new(0),
+            cv: std::sync::Condvar::new(),
+        }
     }
     fn add(&self, n: i64) {
         *self.count.lock().unwrap() += n;
@@ -126,11 +133,21 @@ impl Scheduler {
     /// constructor. A daemon scheduler with an empty queue must NOT report
     /// Run as finished instantly (Go comment) — a permanent idle hold is
     /// installed here and released only on ctx cancellation inside run().
-    pub fn new_empty_scheduler(slots: i32, maker: TaskMaker, prog: Option<ProgressCB>) -> Arc<Scheduler> {
+    pub fn new_empty_scheduler(
+        slots: i32,
+        maker: TaskMaker,
+        prog: Option<ProgressCB>,
+    ) -> Arc<Scheduler> {
         Self::build(Plan::default(), slots, maker, prog, true)
     }
 
-    fn build(plan: Plan, slots: i32, maker: TaskMaker, prog: Option<ProgressCB>, is_idle: bool) -> Arc<Scheduler> {
+    fn build(
+        plan: Plan,
+        slots: i32,
+        maker: TaskMaker,
+        prog: Option<ProgressCB>,
+        is_idle: bool,
+    ) -> Arc<Scheduler> {
         let (compl_tx, compl_rx) = unbounded_channel();
         let wg = Arc::new(Wg::new());
         if is_idle {
@@ -178,7 +195,11 @@ impl Scheduler {
                     self.failed.fetch_add(1, Ordering::SeqCst);
                 }
                 Ok((t, _)) => {
-                    self.mu.lock().unwrap().queued.push(ScheduledTask::new(t, a.connections));
+                    self.mu
+                        .lock()
+                        .unwrap()
+                        .queued
+                        .push(ScheduledTask::new(t, a.connections));
                 }
             }
         }
@@ -209,7 +230,12 @@ impl Scheduler {
         //    loop can keep servicing compl while tasks wind down.
         let wg = self.wg.clone();
         let mut done = tokio::task::spawn_blocking(move || wg.wait());
-        let mut compl_rx = self.compl_rx.lock().unwrap().take().expect("compl_rx consumed twice");
+        let mut compl_rx = self
+            .compl_rx
+            .lock()
+            .unwrap()
+            .take()
+            .expect("compl_rx consumed twice");
         loop {
             tokio::select! {
                 _ = &mut done => {
@@ -302,7 +328,11 @@ impl Scheduler {
     /// `start_one` — launches a task with its allocated conns.
     fn start_one(self: &Arc<Self>, ctx: &Ctx, st: ScheduledTask) {
         st.task.set_conns(st.conns);
-        self.mu.lock().unwrap().live.insert(st.task.id(), st.clone());
+        self.mu
+            .lock()
+            .unwrap()
+            .live
+            .insert(st.task.id(), st.clone());
         self.launch(ctx, st);
     }
 
@@ -372,20 +402,38 @@ impl Scheduler {
 
     /// `live_views` — snapshots of currently running tasks (sorted by ID).
     pub fn live_views(&self) -> Vec<ProgressView> {
-        let mut out: Vec<ProgressView> =
-            self.mu.lock().unwrap().live.values().map(|st| st.task.snapshot()).collect();
+        let mut out: Vec<ProgressView> = self
+            .mu
+            .lock()
+            .unwrap()
+            .live
+            .values()
+            .map(|st| st.task.snapshot())
+            .collect();
         out.sort_by(|a, b| a.id.cmp(&b.id));
         out
     }
 
     /// `queued_views` — snapshots of waiting tasks (insertion order).
     pub fn queued_views(&self) -> Vec<ProgressView> {
-        self.mu.lock().unwrap().queued.iter().map(|st| st.task.snapshot()).collect()
+        self.mu
+            .lock()
+            .unwrap()
+            .queued
+            .iter()
+            .map(|st| st.task.snapshot())
+            .collect()
     }
 
     /// `stopped_views` — snapshots of completed/failed tasks tracked since boot.
     pub fn stopped_views(&self) -> Vec<ProgressView> {
-        self.mu.lock().unwrap().stopped.iter().map(|st| st.task.snapshot()).collect()
+        self.mu
+            .lock()
+            .unwrap()
+            .stopped
+            .iter()
+            .map(|st| st.task.snapshot())
+            .collect()
     }
 
     /// `succeeded_count` — live scheduler tally used by tests and daemon lifecycle checks.
@@ -481,9 +529,9 @@ mod tests {
     use std::sync::atomic::AtomicI64;
     use std::time::{Duration, Instant};
 
+    use crate::balancer::{compute, FileInput, Plan};
     use crate::daemon::new_daemon;
     use download::Manager;
-    use crate::balancer::{compute, FileInput, Plan};
 
     fn maker(mgr: &Arc<Manager>) -> TaskMaker {
         let mgr = mgr.clone();
@@ -491,15 +539,21 @@ mod tests {
     }
 
     fn mgr_for_tests() -> Arc<Manager> {
-        Arc::new(Manager::new_manager(download::ExecOptions {
-            dir: std::env::temp_dir().to_string_lossy().into_owned(),
-            connections: 1,
-            chunk_size: 4096,
-            retry: 0,
-            timeout: Duration::from_secs(10),
-            check_cert: true,
-            ..Default::default()
-        }, None).unwrap())
+        Arc::new(
+            Manager::new_manager(
+                download::ExecOptions {
+                    dir: std::env::temp_dir().to_string_lossy().into_owned(),
+                    connections: 1,
+                    chunk_size: 4096,
+                    retry: 0,
+                    timeout: Duration::from_secs(10),
+                    check_cert: true,
+                    ..Default::default()
+                },
+                None,
+            )
+            .unwrap(),
+        )
     }
 
     // compl_drain_test.go — TestRun_TallyIncludesLastCompletions: launch posts
@@ -514,8 +568,16 @@ mod tests {
             let sch = Scheduler::new_scheduler(
                 Plan {
                     parallel: vec![
-                        Allocation { url: "http://example.invalid/a.bin".into(), connections: 1, supports_range: true },
-                        Allocation { url: "http://example.invalid/b.bin".into(), connections: 1, supports_range: true },
+                        Allocation {
+                            url: "http://example.invalid/a.bin".into(),
+                            connections: 1,
+                            supports_range: true,
+                        },
+                        Allocation {
+                            url: "http://example.invalid/b.bin".into(),
+                            connections: 1,
+                            supports_range: true,
+                        },
                     ],
                     ..Default::default()
                 },
@@ -528,7 +590,12 @@ mod tests {
                 assert!(n <= 2, "more than 2 completion events");
             }));
             let (ok, failed) = sch.run(&Ctx::new()).await;
-            assert_eq!(ok + failed, 2, "run tallied {} of 2 finished tasks", ok + failed);
+            assert_eq!(
+                ok + failed,
+                2,
+                "run tallied {} of 2 finished tasks",
+                ok + failed
+            );
             assert_eq!(completed.load(Ordering::SeqCst), 2, "completion events");
         }
     }
@@ -567,7 +634,8 @@ mod tests {
         let mut filled = 0;
         for _ in 0..MAX_PENDING_TASKS {
             let (t, _) = mgr.new_task("http://example.invalid/fill").unwrap();
-            sch.enqueue(ScheduledTask::new(t, 1), &ctx).expect("fill enqueue");
+            sch.enqueue(ScheduledTask::new(t, 1), &ctx)
+                .expect("fill enqueue");
             filled += 1;
         }
         assert_eq!(filled, MAX_PENDING_TASKS);
@@ -603,7 +671,10 @@ mod tests {
         }
 
         // Some enqueues must have been rejected (200 > 128).
-        assert!(err_count.load(Ordering::SeqCst) > 0, "expected some concurrent enqueues to be rejected");
+        assert!(
+            err_count.load(Ordering::SeqCst) > 0,
+            "expected some concurrent enqueues to be rejected"
+        );
         assert!(sch.queued_views().len() <= MAX_PENDING_TASKS);
     }
 
@@ -644,7 +715,14 @@ mod tests {
     // -- Balancer --
     #[test]
     fn compute_modes() {
-        let files = |n: usize| (0..n).map(|_| FileInput { url: "u".into(), supports_range: true }).collect::<Vec<_>>();
+        let files = |n: usize| {
+            (0..n)
+                .map(|_| FileInput {
+                    url: "u".into(),
+                    supports_range: true,
+                })
+                .collect::<Vec<_>>()
+        };
         let total = |p: &Plan| p.parallel.iter().map(|a| a.connections).sum::<i32>();
 
         // One file: whole budget.
@@ -667,4 +745,3 @@ mod tests {
         assert!(compute(0, &files(1), 0, 32).is_err());
     }
 }
-
