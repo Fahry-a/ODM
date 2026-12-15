@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [1.11.2] - 2026-12-15
+
+### Fixed
+
+- **Progress UI no longer collapses on medium-width terminals** — the fixed one-grid layout reserved ~107 columns for size/speed/ETA/elapsed/connections/bar, leaving ~4 cells for filenames on 112-column terminals (`G...`). The summary's `Total: x/y completed` label overflowed its cell too, so the renderer printed a second, unlabeled bar. The bar now shrinks before the name cell, and the summary label shortens to fit.
+
 ## [1.11.1] - 2026-11-30
 
 ### Added
@@ -1060,6 +1066,7 @@ with regression tests):
 - Per-task speed limits (only global `--limit-rate` today).
 - BitTorrent / magnet links.
 
+[1.11.2]: https://github.com/Fahry-a/ODM/compare/v1.11.1...v1.11.2
 [1.11.1]: https://github.com/Fahry-a/ODM/compare/v1.11.0...v1.11.1
 [1.11.0]: https://github.com/Fahry-a/ODM/compare/v1.10.1...v1.11.0
 [1.10.1]: https://github.com/Fahry-a/ODM/compare/v1.10.0...v1.10.1

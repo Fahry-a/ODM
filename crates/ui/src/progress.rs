@@ -21,6 +21,10 @@ const ANSI_CURSOR_UP: &str = "\x1b[A";
 const ANSI_CURSOR_HIDE: &str = "\x1b[?25l";
 const ANSI_CURSOR_SHOW: &str = "\x1b[?25h";
 
+/// Name column floor: below this the summary label can't fit its grid cell and
+/// the renderer drops it, leaving a bar-only second line.
+const MIN_NAME_WIDTH: usize = 19;
+
 /// Per-task snapshot cache plus the most recent live/queued slices.
 #[derive(Default)]
 struct Cursor {
@@ -551,7 +555,13 @@ pub fn is_active(v: &ProgressView) -> bool {
 /// drop, down to a percent-only floor for ~10-column terminals.
 pub fn layout_for(term_width: usize) -> (usize, usize, usize, LineLayout) {
     let (bar_w, name_w, min_w, layout) = if term_width >= 96 {
-        let bar = BAR_WIDTH;
+        // Shrink the bar before the name: a fixed 30-cell bar starves the name
+        // on ~112-column terminals and breaks the one-grid summary alignment.
+        let bar = BAR_WIDTH.min(
+            term_width
+                .saturating_sub(super::render::INFO_FIXED_WIDTH + COL_GLYPH + MIN_NAME_WIDTH + 1)
+                .max(2),
+        );
         let name = term_width.saturating_sub(super::render::info_block_width_for(bar) + 1);
         let min = COL_GLYPH + super::render::INFO_FIXED_WIDTH + bar + 1;
         (bar, name, min, LineLayout::Full)
@@ -671,6 +681,25 @@ mod tests {
         assert!(
             out.contains("f.bin") || out.contains("Total: 1/1"),
             "out: {out}"
+        );
+    }
+
+    #[test]
+    fn medium_width_keeps_filename_and_total_label() {
+        let buf = SharedBuf(Arc::new(Mutex::new(Vec::new())));
+        let mut r = Renderer::new_with_writer(buf.clone(), true, false);
+        r.set_size_fn(|| (111, 24)); // 112-column terminal, minus the wrap guard
+        let mut v = view("a", TaskState::Completed, 100, 100);
+        v.filename = "GE-Proton11-19_1-x86_64.tar.gz".into();
+        r.frame(Some(&[v]), None);
+        let out = output(&buf);
+        assert!(
+            out.contains("GE-Proton"),
+            "filename crushed to a stub: {out}"
+        );
+        assert!(
+            out.contains("Total: 1/1 completed"),
+            "total label dropped: {out}"
         );
     }
 

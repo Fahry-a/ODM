@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use download::TaskState;
 
-use super::ansi::{display_width, fit_width, pad_to_cells};
+use super::ansi::{display_width, fit_width, pad_to_cells, truncate_visible_width};
 use super::bar::{bar_indeterminate, colorize_bar, BAR_WIDTH};
 use super::color::{CYAN, GREEN, GREY, RED, RESET, YELLOW};
 use super::render::{COL_CONNS, COL_ELAPSED, COL_ETA, COL_GLYPH, COL_PCT, COL_SIZE, COL_SPEED};
@@ -199,10 +199,17 @@ pub fn render_summary_width(
     );
 
     let left_text = format!("Total: {completed}/{total} completed");
-    let left_colored = if use_color {
-        format!("{GREEN}{left_text}{RESET}")
+    let short_text = format!("Total: {completed}/{total}");
+    let label_width = COL_GLYPH + name_width;
+    let label = if term_width == 0 || display_width(&left_text) <= label_width {
+        &left_text
     } else {
-        left_text.clone()
+        &short_text
+    };
+    let left_colored = if use_color {
+        format!("{GREEN}{label}{RESET}")
+    } else {
+        label.to_string()
     };
     let pct_colored = if use_color {
         format!("{GREEN}{pct_col}{RESET}")
@@ -221,28 +228,17 @@ pub fn render_summary_width(
     };
 
     if term_width > 0 {
-        let left_cell = pad_to_cells(&left_colored, COL_GLYPH + name_width);
+        let left_cell = pad_to_cells(
+            &truncate_visible_width(&left_colored, label_width),
+            label_width,
+        );
         let line = format!(
             "{left_cell}  {size_cell}  {sp_colored}  {eta_cell}  {elapsed_colored}{conn_cell}[{bar}]  {pct_colored}"
         );
         if display_width(&line) <= term_width {
             return line;
         }
-        // Narrow terminals: shorten the left label, then drop the info columns
-        // rather than letting truncation eat the bar and percent.
-        let short = format!("Total: {completed}/{total}");
-        let short_colored = if use_color {
-            format!("{GREEN}{short}{RESET}")
-        } else {
-            short
-        };
-        let short_cell = pad_to_cells(&short_colored, COL_GLYPH + name_width);
-        let short_line = format!(
-            "{short_cell}  {size_cell}  {sp_colored}  {eta_cell}  {elapsed_colored}{conn_cell}[{bar}]  {pct_colored}"
-        );
-        if display_width(&short_line) <= term_width {
-            return short_line;
-        }
+        // Still too narrow: drop the label/info rather than eat the bar and percent.
         let tail = format!("[{bar}]  {pct_colored}");
         return if display_width(&tail) <= term_width {
             tail
