@@ -14,7 +14,7 @@ const navLinks = [
 ]
 
 const heroMeta = [
-  'manual · edition v1.7.0',
+  'manual · edition v1.11.2',
   'linux · single static binary',
   'AUR · odm-bin',
   'MIT licence',

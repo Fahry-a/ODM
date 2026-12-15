@@ -15,7 +15,7 @@ const navLinks = [
 ]
 
 const heroMeta = [
-  'manual · edition v1.7.0',
+  'manual · edition v1.11.2',
   'linux · single static binary',
   'AUR · odm-bin',
   'MIT licence',
@@ -235,7 +235,7 @@ const exits = [
 <template>
 <main id="docs" class="docs-page">
   <section class="docs-hero" aria-labelledby="docs-title">
-    <p class="label">Reference manual · v1.7.0</p>
+    <p class="label">Reference manual · v1.11.2</p>
     <h1 id="docs-title">ODM Documentation</h1>
     <p class="docs-lead">A detailed field guide for installing, configuring, scripting, and operating ODM: the Rust download manager that treats connections as one budget and then splits that budget across files, chunks, profiles, mirrors, and RPC clients.</p>
     <DownloadAnimation compact />

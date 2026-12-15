@@ -1,7 +1,7 @@
 #!/bin/sh
 # ODM (Oryn Download Manager) install script
 # Usage: curl -fsSL https://odm.orynix.id/install.sh | sh
-#        curl -fsSL https://odm.orynix.id/install.sh | sh -s -- --version 1.7.0
+#        curl -fsSL https://odm.orynix.id/install.sh | sh -s -- --version 1.11.2
 #        curl -fsSL https://odm.orynix.id/install.sh | sh -s -- --update
 set -e
 
@@ -194,7 +194,7 @@ tar -xzf "$TARBALL" -C "$TMPDIR"
 INSTALL_BIN="${PREFIX}/bin/odm"
 
 if [ "$UPDATE" -eq 0 ] && [ "$YES" -eq 0 ] && [ -f "$INSTALL_BIN" ]; then
-    EXISTING_VER="$("$INSTALL_BIN" --version 2>/dev/null || echo "unknown")"
+    EXISTING_VER="$("$INSTALL_BIN" --version 1.11.2 || echo "unknown")"
     warn "existing installation found: ${EXISTING_VER}"
     if [ -t 0 ]; then
         printf "install v${VERSION} to ${INSTALL_BIN}? [y/N] "
@@ -265,7 +265,7 @@ else
     ok "ODM v${VERSION} installed to ${INSTALL_BIN}"
 fi
 echo ""
-"$INSTALL_BIN" --version 2>/dev/null || true
+"$INSTALL_BIN" --version 1.11.2 || true
 if [ "$UPDATE" -eq 0 ]; then
     echo ""
     info "run 'odm --help' to get started"
