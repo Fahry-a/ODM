@@ -65,7 +65,7 @@ Release tarballs can also be mirrored to [Foenui PM](https://pm.foenui.net/). Th
 
 After a release is mirrored, its public artifact URL follows this pattern:
 
-`https://files.oryn.my.id/package/user/fahry-a/odm/<version>/<os>/<arch>/odm_<version>_<os>_<arch>.tar.gz`
+`https://files.oryn.my.id/package/foenui-pm/user/fahry-a/odm/<version>/<os>/<arch>/odm_<version>_<os>_<arch>.tar.gz`
 
 The upload action sends the local SHA-256 to Foenui PM and verifies the checksum returned by the server. Use a personal token with `package:write` access to the `user/fahry-a/odm` namespace; store it as the repository secret `FOENUI_UPLOAD_TOKEN`, never in the workflow file.
 
